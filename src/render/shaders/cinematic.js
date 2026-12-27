@@ -7,31 +7,6 @@
  * @module render/shaders/cinematic
  */
 
-/**
- * What the bloom pass blurs. Its stock filter passes the HDR value straight on, so the
- * one brightest rim in the frame decides how much glow lands on everything around it,
- * the black hole's shadow included. This one levels off: past a few times display white,
- * a brighter source stops adding glow. Same uniforms as the filter it replaces.
- */
-export const BRIGHT_PASS_FRAGMENT_SHADER = /* glsl */`
-        uniform sampler2D tDiffuse;
-        uniform float luminosityThreshold;
-        varying vec2 vUv;
-        // An infinite value would spread over the screen.
-        vec3 source(vec2 offset) { return min(texture2D(tDiffuse, vUv + offset).rgb, 4096.0); }
-        void main() {
-            // On a dense screen this target is up to four times smaller than the frame each
-            // way. Four taps cover every pixel in between, so sparks do not flicker in and
-            // out of the glow; at 1x one is enough.
-            vec2 o = max(0.5 * vec2(dFdx(vUv.x), dFdy(vUv.y)) - 1.0 / vec2(textureSize(tDiffuse, 0)), 0.0);
-            vec3 c = o.x < 1e-6 ? source(vec2(0.0))
-                : 0.25 * (source(o) + source(-o) + source(vec2(o.x, -o.y)) + source(vec2(-o.x, o.y)));
-            float peak = max(c.r, max(c.g, c.b));
-            float over = max(peak - luminosityThreshold, 0.0);
-            gl_FragColor = vec4(c / max(peak, 1e-4) * over / (1.0 + over * 0.30), 1.0);
-        }
-`;
-
 export const CINEMATIC_VERTEX_SHADER = /* glsl */`
         out vec2 vUv;
         void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }
@@ -42,8 +17,8 @@ export const CINEMATIC_FRAGMENT_SHADER = /* glsl */`
         precision highp int;
         // GLSL ES 3.0 output variable (gl_FragColor is removed in GLSL3).
         out vec4 fragColor;
-        uniform sampler2D tDiffuse;
-        uniform float uTime, uCA, uVig, uGrain, uExposure;
+        uniform sampler2D tDiffuse, uGlow;
+        uniform float uTime, uCA, uVig, uGrain, uExposure, uGlowOn;
         uniform vec2 uAspect;
         in vec2 vUv;
 
@@ -82,6 +57,8 @@ export const CINEMATIC_FRAGMENT_SHADER = /* glsl */`
             } else {
                 col = texture(tDiffuse, vUv).rgb;
             }
+
+            if (uGlowOn > 0.5) col += texture(uGlow, vUv).rgb;
 
             col *= uExposure * (1.0 - uVig * smoothstep(0.35, 1.10, d));
             col = encode(toneMap(col));

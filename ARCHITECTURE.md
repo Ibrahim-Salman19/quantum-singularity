@@ -30,6 +30,7 @@ flowchart TB
 | `src/core/device-profile.js` | `classifyGPU`, `pickTier`, `computeQualityProfile`, `parseQualityOverride` | none |
 | `src/core/quality-governor.js` | `createQualityGovernor`: turns frame times into quality steps | none |
 | `src/core/shape-morph.js` | `createShapeMorph`: which two shapes are blended, and by how much | none |
+| `src/core/gaussian.js` | `gaussianTaps`: blur weights that read two texels at a time | none |
 | `src/core/stage.js` | `createStage`: when the panels wait for the opening, show, and step back | none |
 | `src/gesture/classifier.js` | `geometryGestureScores`, `mediaPipeGestureScores`, `fuseGestureScores` | `core/math` |
 | `src/gesture/state-machine.js` | `createGestureStateMachine`, `GESTURE_THRESHOLDS` | `core/math` |
@@ -37,10 +38,11 @@ flowchart TB
 | `src/state/share-link.js` | `serializeShareState`, `parseShareHash` | none |
 | `src/render/palettes.js` | `PALETTES`, `paletteRamp`, `mixRamps`, sRGB to linear conversion | none |
 | `src/render/lorenz.js` | `buildLorenzOrbits`: the Lorenz system integrated into texture data | none |
-| `src/render/shaders/*` | GLSL sources as string exports: `particles`, `lens`, `stars`, `nebula`, `cinematic` | `render/lorenz` |
+| `src/render/bloom.js` | `createBloomPass`: the glow, as a composer pass | `core/gaussian`, `shaders/bloom`, `shaders/nebula` |
+| `src/render/shaders/*` | GLSL sources as string exports: `particles`, `lens`, `stars`, `nebula`, `bloom`, `cinematic` | `render/lorenz` |
 | `src/boot.js` | Classic script outside the module graph: shows a notice when the app stalls or fails to load | DOM |
 | `src/fonts.js` | Classic script: switches the web-font stylesheet on once it has loaded | DOM |
-| `vendor/three-0.185.1/` | The 11 Three.js files the app loads, copied unmodified from npm | none |
+| `vendor/three-0.185.1/` | The 9 Three.js files the app loads, copied unmodified from npm | none |
 
 The rule is to push side effects to the edges. Everything except `main.js` and the two loader scripts is free of DOM and Three.js, so the logic is unit-tested directly in Node (`tests/unit/`). The same functions are also exposed to browser tests as `window.__qsGesture` and `window.__qsAudio`.
 
@@ -66,7 +68,7 @@ The rule is to push side effects to the edges. Everything except `main.js` and t
 - **Sprites**: each particle is an oriented Gaussian streak along its projected velocity. Its total light is fixed: drawn larger than its true size (to avoid shimmer) or stretched, it is dimmed by the area it gained. Longest streak: 2.1, 2.7 or 3.2 times the width, by tier. Sprite width is multiplied by `sqrt(28000 / drawnCount)` above 28K particles (`pointSizeCompensation` in `core/device-profile.js`), so a larger tier adds detail instead of light.
 - **Colour** (`render/palettes.js`): five-stop ramps from cold to hot, converted to linear light once. A change of palette fades over 0.6 s from the colours on screen.
 - **Backdrop**: the nebula is painted once into a panorama at start-up (again after a lost context) and sampled through the lens by a full-screen triangle. The minimal tier leaves it out.
-- **Post-processing**: `RenderPass` → `UnrealBloomPass` (disabled when strength ≈ 0) → final `ShaderPass`. Composer and bloom targets are half-float where the device can render to them, 8-bit otherwise. The bloom is sized in CSS pixels, so its glow is equally wide at every pixel ratio and in saved images. Particles whose peak light is under 0.016 are thinned at random and the kept ones carry the light of the rest, which cuts the pixels blended on the black hole by about a third. In an HDR frame one NaN would be blurred over the whole screen, so the shaders never rely on maths GLSL leaves undefined. Bloom uses its own bright-pass shader, which levels off for very bright sources, and narrower mip weights than the default; without them the brightest rim lays a haze over the shadow. The final pass does chromatic aberration, vignette, tone mapping, the sRGB encode, grain and a one-step dither. It replaces Three.js's `OutputPass`.
+- **Post-processing**: `RenderPass` → the site's own bloom pass (`render/bloom.js`, disabled when strength ≈ 0) → final `ShaderPass`, which adds the glow. The bloom draws what Three.js's `UnrealBloomPass` drew with the same mix, to within one 8-bit step, using about 40 % fewer texture reads in its blurs, no depth buffers and no full-screen blend. Composer and bloom targets are half-float where the device can render to them, 8-bit otherwise. The bloom is sized in CSS pixels, so its glow is equally wide at every pixel ratio and in saved images. Particles whose peak light is under 0.016 are thinned at random and the kept ones carry the light of the rest, which cuts the pixels blended on the black hole by about a third. In an HDR frame one NaN would be blurred over the whole screen, so the shaders never rely on maths GLSL leaves undefined. Bloom uses its own bright-pass shader, which levels off for very bright sources, and narrower mip weights than the default; without them the brightest rim lays a haze over the shadow. The final pass does chromatic aberration, vignette, tone mapping, the sRGB encode, grain and a one-step dither. It replaces Three.js's `OutputPass`.
 - **Tone mapping**: the curve runs on the brightest channel and the other two follow, with a quarter of the per-channel result mixed in. A curve on each channel alone turns every dense region white.
 - **Camera distance**: 140 units, more on screens narrower than 4:5, so the shapes fit across a phone held upright.
 - **Point size**: `projectionMatrix[1][1] × viewport height`, so perspective scaling tracks the field of view and the window.
@@ -142,9 +144,9 @@ At runtime a governor (`core/quality-governor.js`) compares the measured frame r
 ## 6. Delivery and security
 
 - **Static files only**: no Functions, Middleware or server-side code.
-- **Three.js is vendored**: the 11 files the app loads (830 KB, about a quarter of that compressed) are committed under `vendor/` and served from the same origin with a one-year immutable cache. They used to come from a CDN, which made the whole page depend on a second host: when that request stalled, nothing worked and nothing said so. `npm run vendor` copies them from `node_modules` and updates the import map, the preloads and the CSP hash.
+- **Three.js is vendored**: the 9 files the app loads (800 KB, about a quarter of that compressed) are committed under `vendor/` and served from the same origin with a one-year immutable cache. They used to come from a CDN, which made the whole page depend on a second host: when that request stalled, nothing worked and nothing said so. `npm run vendor` copies them from `node_modules` and updates the import map, the preloads and the CSP hash.
 - **MediaPipe stays on a CDN**: it is about 12 MB with its WASM and is needed only once the camera is enabled. Version 0.10.35 loads from jsdelivr, with unpkg as a fallback.
-- **Import map with SRI**: every library module carries a `sha384` hash: all 11 Three.js files, including the ones imported by other files, and MediaPipe's `vision_bundle.mjs` from both CDNs. The static audit walks the import graph, recomputes each vendored file's hash, and compares the files with the installed npm release. MediaPipe's own loader fetches its WASM files, and does so without a hash check. Enforcement requires Chrome 127+, Firefox 138+ or Safari 18.4+; older browsers ignore the integrity map.
+- **Import map with SRI**: every library module carries a `sha384` hash: all 9 Three.js files, including the ones imported by other files, and MediaPipe's `vision_bundle.mjs` from both CDNs. The static audit walks the import graph, recomputes each vendored file's hash, and compares the files with the installed npm release. MediaPipe's own loader fetches its WASM files, and does so without a hash check. Enforcement requires Chrome 127+, Firefox 138+ or Safari 18.4+; older browsers ignore the integrity map.
 - **Strict CSP**: `script-src` has no `'unsafe-inline'`. The app moved from one inline module to `src/`, which left the import map as the only inline script. Because it changes only when a dependency does, it is allowed by its SHA-256, and the static audit recomputes the hash so an edited import map cannot silently blank the production site. The async web-font `onload` trick was replaced with a plain stylesheet link, because inline event handlers are blocked. `tests/csp.spec.ts` boots the whole app under the exact production headers and fails on any `securitypolicyviolation`; a negative control with a corrupted hash fails as expected.
 - **Other headers**: HSTS (2 years), `nosniff`, `X-Frame-Options: DENY`, COOP `same-origin`, `Referrer-Policy`, and a Permissions-Policy restricting camera and microphone to this origin.
 - **Deploy set**: `.vercelignore` excludes tests, scripts, tooling and `docs/`. The static audit checks that nothing the site links to, including the markdown docs advertised in `llms.txt`, is excluded.
@@ -156,5 +158,5 @@ At runtime a governor (`core/quality-governor.js`) compares the measured frame r
 
 See [VALIDATION.md](./VALIDATION.md). There are three layers, all gated in CI:
 - a 13-check static audit
-- 179 Node unit tests with coverage thresholds
+- 183 Node unit tests with coverage thresholds
 - 130 Playwright browser tests on headless Chromium with SwiftShader

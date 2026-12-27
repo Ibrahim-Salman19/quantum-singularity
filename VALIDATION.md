@@ -12,7 +12,7 @@ Every number in this report was produced by the commands shown. Performance figu
 | Layer | Command | Result |
 | :--- | :--- | :--- |
 | Static audit | `npm run test:static` | 13 / 13 checks pass |
-| Unit | `npm run test:unit` | 179 / 179 pass; 99.90 % lines, 95.73 % branches, 100 % functions |
+| Unit | `npm run test:unit` | 183 / 183 pass; 99.90 % lines, 95.79 % branches, 100 % functions |
 | Browser | `npm run test:e2e` | 130 / 130 pass |
 
 CI (`.github/workflows/ci.yml`) runs the audit and the unit layer in parallel. Both gate two browser jobs: `test:fast` (logic, DOM, layout, loading, onboarding) and `test:gpu` (WebGL, controls, camera, audio, CSP, exposure). Together the jobs cover all 20 spec files, and the audit fails if a new one is left out.
@@ -53,12 +53,13 @@ CI (`.github/workflows/ci.yml`) runs the audit and the unit layer in parallel. B
 | `core/quality-governor.js` | 100.00 | 98.04 | 100.00 |
 | `core/shape-morph.js` | 100.00 | 95.65 | 100.00 |
 | `core/stage.js` | 100.00 | 100.00 | 100.00 |
+| `core/gaussian.js` | 100.00 | 100.00 | 100.00 |
 | `gesture/classifier.js` | 99.26 | 88.61 | 100.00 |
 | `gesture/state-machine.js` | 100.00 | 95.00 | 100.00 |
 | `render/lorenz.js` | 100.00 | 100.00 | 100.00 |
 | `render/palettes.js` | 100.00 | 100.00 | 100.00 |
 | `state/share-link.js` | 100.00 | 100.00 | 100.00 |
-| **All logic modules** | **99.90** | **95.73** | **100.00** |
+| **All logic modules** | **99.90** | **95.79** | **100.00** |
 
 Unit coverage measures the DOM-free modules. `src/main.js` (renderer, UI and device lifecycles) and the GLSL are exercised by the browser layer instead.
 

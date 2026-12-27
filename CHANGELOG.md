@@ -19,11 +19,12 @@
 
 ### Changed
 - **Live address**: the site moved to https://quantumsingularity.vercel.app/.
-- **Three.js is served from the site itself**: the 11 files it loads are committed in `vendor/` instead of coming from jsdelivr. The page no longer needs a second host to work, and on load it contacts only its own origin and Google Fonts. The old import map also hashed only some of the files, leaving out `three.core.js`, the largest. `npm run vendor` updates the version, the hashes and the CSP together.
+- **Three.js is served from the site itself**: the 9 files it loads are committed in `vendor/` instead of coming from jsdelivr. The page no longer needs a second host to work, and on load it contacts only its own origin and Google Fonts. The old import map also hashed only some of the files, leaving out `three.core.js`, the largest. `npm run vendor` updates the version, the hashes and the CSP together.
 - **Legible interface**: most text was between 6 and 10 px. Labels are now at least 10 px and reading text 11 to 13 px, the faint grey is lighter, and the title has a dark backing so it stays readable over a bright field.
 - **Save image (`S`)** now saves what is on screen, bloom included, at up to twice the window size. It used to render a separate scene without bloom and with points at half size.
 - **Pause** stops the field, not the page: a paused field can be turned, zoomed and recoloured.
 - **Less drawing for the same picture**: particles too faint to see one by one are thinned at random, and the kept ones carry their light. The black hole blends about a third fewer pixels.
+- **The site's own bloom pass** replaces Three.js's `UnrealBloomPass`: the same glow with fewer texture reads, no depth buffers and no full-screen blend.
 - **Adaptive quality** moved into `src/core/quality-governor.js`, with unit tests.
 
 ### Fixed
@@ -49,7 +50,7 @@
 
 ### Added
 - **Pause, Copy link, Save image and Reset buttons** in the control panel. These were keyboard-only, so phones and tablets had no way to use them.
-- **Tests**: 41 unit tests and 38 browser tests covering the changes above, except the GPU timer, which needs real hardware. `exposure.spec.ts` now looks at all six shapes, at the parts of the black hole, at what the pointer does and at the fit on a phone.
+- **Tests**: 45 unit tests and 38 browser tests covering the changes above, except the GPU timer, which needs real hardware. `exposure.spec.ts` now looks at all six shapes, at the parts of the black hole, at what the pointer does and at the fit on a phone.
 - **Static audit**: 13 checks. It now recomputes the hashes of the vendored files, compares them with the npm release, checks that the script and stylesheet agree on the layout breakpoint, and checks that every spec file runs in CI.
 - **End-to-end hand test**: the fake camera shows a photo of a V sign, and the test requires a confirmed VICTORY. The camera test before it only checked the no-hand state.
 

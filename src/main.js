@@ -22,24 +22,25 @@ import { STAR_VERTEX_SHADER, STAR_FRAGMENT_SHADER } from './render/shaders/stars
 import {
     FULLSCREEN_VERTEX_SHADER, NEBULA_BAKE_FRAGMENT_SHADER, NEBULA_VERTEX_SHADER, NEBULA_FRAGMENT_SHADER
 } from './render/shaders/nebula.js';
-import { CINEMATIC_VERTEX_SHADER, CINEMATIC_FRAGMENT_SHADER, BRIGHT_PASS_FRAGMENT_SHADER } from './render/shaders/cinematic.js';
+import { CINEMATIC_VERTEX_SHADER, CINEMATIC_FRAGMENT_SHADER } from './render/shaders/cinematic.js';
+import { createBloomPass } from './render/bloom.js';
 
-let THREE, OrbitControls, EffectComposer, RenderPass, UnrealBloomPass, ShaderPass;
+let THREE, OrbitControls, EffectComposer, RenderPass, ShaderPass, passes;
 try {
     const modules = await Promise.all([
         import('three'),
         import('three/addons/controls/OrbitControls.js'),
         import('three/addons/postprocessing/EffectComposer.js'),
         import('three/addons/postprocessing/RenderPass.js'),
-        import('three/addons/postprocessing/UnrealBloomPass.js'),
-        import('three/addons/postprocessing/ShaderPass.js')
+        import('three/addons/postprocessing/ShaderPass.js'),
+        import('three/addons/postprocessing/Pass.js')
     ]);
     [THREE] = modules;
     ({ OrbitControls } = modules[1]);
     ({ EffectComposer } = modules[2]);
     ({ RenderPass } = modules[3]);
-    ({ UnrealBloomPass } = modules[4]);
-    ({ ShaderPass } = modules[5]);
+    ({ ShaderPass } = modules[4]);
+    passes = modules[5];
 } catch (error) {
     const banner = document.getElementById('fatal-banner');
     banner.textContent = 'The 3D engine could not be loaded. Check your connection and reload the page.';
@@ -451,37 +452,20 @@ composer.setSize(innerWidth, innerHeight);
 const renderPass = new RenderPass(scene, camera);
 composer.addPass(renderPass);
 
-const bloomPass = new UnrealBloomPass(
-    new THREE.Vector2(innerWidth, innerHeight),
-    INITIAL_BLOOM,
-    0,
-    hdrSupported ? 0.9 : 0.6    // an 8-bit frame stops at 1, which would leave nothing to blur
-);
-// Tight glow, little haze: the default mix gives the widest blurs almost as much weight
-// as the narrow ones, which in HDR lays a grey veil over the black parts of the frame.
 const BLOOM_GAIN = 0.42;   // slider units to pass strength, for an HDR source
-bloomPass.compositeMaterial.uniforms.bloomFactors.value = [1.0, 0.46, 0.18, 0.042, 0.010];
-bloomPass.materialHighPassFilter.fragmentShader = BRIGHT_PASS_FRAGMENT_SHADER;
-// The blurs are a fixed number of texels wide. Sized in device pixels, the glow would be
-// half as wide on a 2x screen at four times the cost, change whenever the governor lowers
-// the resolution, and differ between the screen and a saved image. Size it in CSS pixels.
-const sizeBloom = bloomPass.setSize.bind(bloomPass);
-bloomPass.setSize = (width, height) => {
-    const ratio = Math.max(1, renderer.getPixelRatio());
-    sizeBloom(width / ratio, height / ratio);
-};
-// The pass allocates half-float targets whatever the device can do. Where those cannot be
-// rendered to, every blur would fail with a GL error and the glow would be missing.
-if (!hdrSupported) {
-    for (const target of [bloomPass.renderTargetBright, ...bloomPass.renderTargetsHorizontal, ...bloomPass.renderTargetsVertical]) {
-        target.texture.type = THREE.UnsignedByteType;
-    }
-}
+const bloomPass = createBloomPass(THREE, passes, {
+    hdr: hdrSupported,
+    threshold: hdrSupported ? 0.9 : 0.6,    // an 8-bit frame stops at 1, which would leave nothing to blur
+    strength: INITIAL_BLOOM * BLOOM_GAIN,
+    pixelRatio: () => renderer.getPixelRatio()
+});
 composer.addPass(bloomPass);
 
 const CinematicShader = {
     uniforms: {
         tDiffuse: { value: null },
+        uGlow:    { value: null },
+        uGlowOn:  { value: 0 },
         uTime:    { value: 0 },
         uCA:      { value: 0.003 },
         uVig:     { value: 0.55 },
@@ -510,6 +494,7 @@ const cinPass = new ShaderPass(new THREE.ShaderMaterial({
     glslVersion: THREE.GLSL3
 }));
 composer.addPass(cinPass);
+cinPass.uniforms.uGlow.value = bloomPass.texture;
 // Keeps the cinematic pass's radial maths aspect-correct.
 function updateCinematicAspect(w, h) {
     const a = cinPass.uniforms.uAspect.value;
@@ -2324,9 +2309,10 @@ function animate(now = performance.now()) {
     const targetBloom = clamp(uiV.bloom + beatFlash * 0.22 + audioMidBassSmooth * 0.14, 0, 3) * BLOOM_GAIN;
     if (bloomPass.strength !== targetBloom) bloomPass.strength = targetBloom;
     // Fillrate optimization for low-end / no-GPU / software renderers:
-    // When bloom is near zero, disable UnrealBloomPass so EffectComposer completely skips the 5 mip passes.
+    // When bloom is near zero, disable the pass so EffectComposer skips all of its blurs.
     const shouldEnableBloom = targetBloom > 0.004;
     if (bloomPass.enabled !== shouldEnableBloom) bloomPass.enabled = shouldEnableBloom;
+    cinPass.uniforms.uGlowOn.value = shouldEnableBloom ? 1 : 0;
 
     setInfo(shapeMorph.dominant);
     stars.rotation.y = reducedMotionQuery.matches ? 0 : simTime * 0.009;

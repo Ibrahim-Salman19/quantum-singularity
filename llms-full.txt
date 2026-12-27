@@ -28,6 +28,7 @@ It is a static site of native ES modules (`index.html` + `src/`) with an import 
 | `src/core/device-profile.js` | GPU classification, quality tier, particle/DPR/inference budgets, `?quality=` parsing | yes |
 | `src/core/quality-governor.js` | Frame-time governor: refresh-rate estimate, frame-rate-cap detection, trial raises with back-off | yes |
 | `src/core/shape-morph.js` | Which two shapes are blended, and by how much | yes |
+| `src/core/gaussian.js` | Blur weights that read two texels at a time | yes |
 | `src/core/stage.js` | When the panels wait for the opening, show, and step back when idle | yes |
 | `src/gesture/classifier.js` | Landmark geometry scores, MediaPipe category adapter, fusion | yes |
 | `src/gesture/state-machine.js` | EMA + hysteresis temporal debouncer | yes |
@@ -35,9 +36,10 @@ It is a static site of native ES modules (`index.html` + `src/`) with an import 
 | `src/state/share-link.js` | URL-hash scene serialisation and validation | yes |
 | `src/render/palettes.js` | Five-stop colour ramps in linear light | yes |
 | `src/render/lorenz.js` | Lorenz orbits integrated into texture data | yes |
-| `src/render/shaders/` | GLSL: particles, lens, stars, nebula, final pass | n/a |
+| `src/render/bloom.js` | The glow: bright pass and five blurs, as a composer pass | n/a |
+| `src/render/shaders/` | GLSL: particles, lens, stars, nebula, bloom, final pass | n/a |
 | `src/boot.js` | Notice for a stalled or failed load, outside the module graph | no |
-| `vendor/three-0.185.1/` | The 11 Three.js files the site loads, unmodified | n/a |
+| `vendor/three-0.185.1/` | The 9 Three.js files the site loads, unmodified | n/a |
 
 ---
 
@@ -70,7 +72,7 @@ A thin lens in view space. A source at depth D_s behind the hole at depth D_l wi
 
 Particles are additive, oriented Gaussian streaks in linear light. A sprite drawn larger than its true size, or stretched along its motion, is dimmed by the area it gained, so brightness means density at any zoom, resolution and tier. Above 28,000 drawn particles, width is multiplied by `sqrt(28000 / count)`.
 
-`EffectComposer`: RenderPass → UnrealBloomPass (skipped when bloom ≈ 0; custom bright pass that levels off for very bright sources, and narrower mip weights) → final ShaderPass: aspect-correct chromatic aberration, vignette, tone mapping on the brightest channel (hue is kept; a quarter of the per-channel curve is mixed in), sRGB encode, film grain and a one-step dither. Composer targets are half-float where supported, 8-bit otherwise.
+`EffectComposer`: RenderPass → own bloom pass in `src/render/bloom.js` (skipped when bloom ≈ 0; bright pass that levels off for very bright sources, and narrower mip weights) → final ShaderPass: aspect-correct chromatic aberration, vignette, tone mapping on the brightest channel (hue is kept; a quarter of the per-channel curve is mixed in), sRGB encode, film grain and a one-step dither. Composer targets are half-float where supported, 8-bit otherwise.
 
 ---
 
@@ -141,7 +143,7 @@ At runtime a governor moves the pixel ratio and draw range toward the target fra
 ## 8. Testing
 
 - **Static audit** (`scripts/static_audit.js`, 13 checks): module entry points, JS syntax, the module graph (relative imports resolve to real exports), unique DOM IDs, `getElementById` targets, library integrity (vendored files against their hashes and the npm release), the compact-layout breakpoint, topology binding consistency, test wiring (every spec file runs in CI, documented counts agree), the deploy set (no referenced file excluded by `.vercelignore`), header presence, the strict-CSP hash, and PWA assets.
-- **Unit** (`node --test`, 179 tests): every pure module. Coverage thresholds are enforced in CI (currently 99.8 % lines, 95.7 % branches, 100 % functions).
+- **Unit** (`node --test`, 183 tests): every pure module. Coverage thresholds are enforced in CI (currently 99.8 % lines, 95.8 % branches, 100 % functions).
 - **Browser** (Playwright, 130 tests, headless Chromium with SwiftShader): gesture recognition on synthetic 21-landmark poses, the camera pipeline with a fake device, shader compilation, accessibility and focus traps, topology bindings, share links, zoom, pause and saved pictures, layout from phone to desktop, stalled and failed downloads, tab-hide teardown, first-run onboarding, the production CSP, and picture checks at the 110K-particle tier: no shape washes out or goes grey, the black hole has a dark shadow, a lensed arc and a brighter approaching side, the pointer moves the field, and the shapes fit on a phone.
 
 ```bash
