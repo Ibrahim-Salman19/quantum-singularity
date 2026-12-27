@@ -78,8 +78,15 @@ export function computeAudioBands(freqData, a, b, c, d, e) {
 /** Bass must exceed its running average by this ratio (plus an absolute floor). */
 export const ONSET_RATIO = 1.4;
 export const ONSET_FLOOR = 0.05;
-/** Minimum time between two detected onsets, in milliseconds. */
-export const ONSET_COOLDOWN_MS = 140;
+/**
+ * Minimum time between two detected onsets, in milliseconds.
+ *
+ * This is a safety limit, not a tuning value. Each onset flashes most of the screen,
+ * and content that flashes more than three times in any second can trigger seizures
+ * (WCAG 2.3.1). At 340 ms a fourth flash always falls outside the second. It still
+ * follows every beat up to 176 BPM.
+ */
+export const ONSET_COOLDOWN_MS = 340;
 
 /**
  * Adaptive onset detector. A slow running average of bass energy acts as a noise
