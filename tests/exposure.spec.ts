@@ -204,42 +204,62 @@ async function gridPerShape(page) {
   return grids;
 }
 
-test('REGRESSION: the picture does not depend on maths that GLSL leaves undefined', async ({ browser, baseURL }) => {
+// Draws every shape with `find` replaced in each shader that has it.
+async function drawPatched(browser, baseURL, find: string, replacement: string) {
   // One context each: a paused clock belongs to the context, not the page.
-  const draw = async (maths: string) => {
-    const context = await browser.newContext({ baseURL, viewport: { width: 640, height: 400 } });
-    const page = await context.newPage();
-    const errors: string[] = [];
-    page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()); });
-    await page.addInitScript((maths) => {
-      (window as any).__patched = 0;
-      if (!maths) return;
-      const shaderSource = WebGL2RenderingContext.prototype.shaderSource;
-      WebGL2RenderingContext.prototype.shaderSource = function (shader, source) {
-        const anchor = 'precision highp int;';
-        const at = source.indexOf(anchor);
-        if (at >= 0) (window as any).__patched++;
-        return shaderSource.call(this, shader, at < 0 ? source : source.slice(0, at + anchor.length) + maths + source.slice(at + anchor.length));
-      };
-    }, maths);
-    await boot(page, '/?quality=low');
-    const grids = await gridPerShape(page);
-    const patched = await page.evaluate(() => (window as any).__patched);
-    await context.close();
-    return { grids, patched, errors };
-  };
-  const { grids: friendly } = await draw('');
-  const { grids: unfriendly, patched, errors } = await draw(UNFRIENDLY_MATHS);
-  expect(patched, 'shaders drawn with the unfriendly maths').toBeGreaterThan(6);
+  const context = await browser.newContext({ baseURL, viewport: { width: 640, height: 400 } });
+  const page = await context.newPage();
+  const errors: string[] = [];
+  page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()); });
+  await page.addInitScript(({ find, replacement }) => {
+    (window as any).__patched = 0;
+    const shaderSource = WebGL2RenderingContext.prototype.shaderSource;
+    WebGL2RenderingContext.prototype.shaderSource = function (shader, source) {
+      if (source.includes(find)) (window as any).__patched++;
+      return shaderSource.call(this, shader, source.replace(find, () => replacement));
+    };
+  }, { find, replacement });
+  await boot(page, '/?quality=low');
+  const grids = await gridPerShape(page);
+  const patched: number = await page.evaluate(() => (window as any).__patched);
+  await context.close();
   expect(errors).toEqual([]);
+  return { grids, patched };
+}
 
+function expectSamePicture(label: string, a: number[][], b: number[][]) {
   NAMES.forEach((name, i) => {
-    const worst = Math.max(...friendly[i].map((y, k) => Math.abs(y - unfriendly[i][k])));
-    const mean = friendly[i].reduce((sum, y, k) => sum + Math.abs(y - unfriendly[i][k]), 0) / 640;
-    console.log(`maths ${name}: mean difference ${mean.toFixed(4)}, worst cell ${worst.toFixed(3)}`);
+    const off = a[i].map((y, k) => Math.abs(y - b[i][k]));
+    const worst = Math.max(...off), mean = off.reduce((sum, d) => sum + d, 0) / off.length;
+    console.log(`${label} ${name}: mean difference ${mean.toFixed(4)}, worst cell ${worst.toFixed(3)}`);
     expect.soft(mean, `${name}: mean difference`).toBeLessThan(0.01);
     expect.soft(worst, `${name}: worst cell`).toBeLessThan(0.12);
   });
+}
+
+test('REGRESSION: the picture does not depend on maths that GLSL leaves undefined', async ({ browser, baseURL }) => {
+  const anchor = 'precision highp int;';
+  const friendly = await drawPatched(browser, baseURL, anchor, anchor);
+  const unfriendly = await drawPatched(browser, baseURL, anchor, anchor + UNFRIENDLY_MATHS);
+  expect(unfriendly.patched, 'shaders drawn with the unfriendly maths').toBeGreaterThan(6);
+  expectSamePicture('maths', friendly.grids, unfriendly.grids);
+});
+
+test('thinning out faint particles does not change the picture', async ({ browser, baseURL }) => {
+  // A fifth of the black hole's particles are skipped to save fill. The rest have to carry
+  // their light, or the outer disk goes dark on every device at once.
+  const floor = 'const float FAINT = 0.016;';
+  const thinned = await drawPatched(browser, baseURL, floor, floor);
+  const everyone = await drawPatched(browser, baseURL, floor, 'const float FAINT = 0.0;');
+  expect(everyone.patched, 'shaders drawn without the floor').toBeGreaterThan(0);
+  expectSamePicture('thinning', thinned.grids, everyone.grids);
+  // The faint outskirts of the disk are where light would go missing.
+  const dim = everyone.grids[0].map((y, k) => ({ y, k })).filter(({ y }) => y > 0.05 && y < 0.25);
+  const kept = dim.reduce((sum, { k }) => sum + thinned.grids[0][k], 0) / dim.reduce((sum, { y }) => sum + y, 0);
+  console.log(`thinning: ${dim.length} dim cells keep ${(kept * 100).toFixed(1)}% of their brightness`);
+  expect(dim.length).toBeGreaterThan(50);
+  expect(kept).toBeGreaterThan(0.99);
+  expect(kept).toBeLessThan(1.01);
 });
 
 test('REGRESSION: a device that cannot render to float buffers still gets the glow, without GL errors', async ({ page }) => {

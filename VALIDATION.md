@@ -13,7 +13,7 @@ Every number in this report was produced by the commands shown. Performance figu
 | :--- | :--- | :--- |
 | Static audit | `npm run test:static` | 13 / 13 checks pass |
 | Unit | `npm run test:unit` | 179 / 179 pass; 99.90 % lines, 95.73 % branches, 100 % functions |
-| Browser | `npm run test:e2e` | 129 / 129 pass |
+| Browser | `npm run test:e2e` | 130 / 130 pass |
 
 CI (`.github/workflows/ci.yml`) runs the audit and the unit layer in parallel. Both gate two browser jobs: `test:fast` (logic, DOM, layout, loading, onboarding) and `test:gpu` (WebGL, controls, camera, audio, CSP, exposure). Together the jobs cover all 20 spec files, and the audit fails if a new one is left out.
 
@@ -66,7 +66,7 @@ Unit coverage measures the DOM-free modules. `src/main.js` (renderer, UI and dev
 
 ## 3. Browser tests
 
-129 Playwright tests across 20 files, on headless Chromium. The camera tests use Chromium's fake video device, and the WebGL tests use SwiftShader.
+130 Playwright tests across 20 files, on headless Chromium. The camera tests use Chromium's fake video device, and the WebGL tests use SwiftShader.
 
 | File | Tests | Covers |
 | :--- | ---: | :--- |
@@ -89,7 +89,7 @@ Unit coverage measures the DOM-free modules. `src/main.js` (renderer, UI and dev
 | `hand-gesture.spec.ts` | 1 | a photo of a V sign on the fake camera is recognised as VICTORY |
 | `shader-compile.spec.ts` | 1 | every shader compiles and links under WebGL 2 |
 | `csp.spec.ts` | 1 | the app boots under the exact production headers with zero `securitypolicyviolation` events |
-| `exposure.spec.ts` | 12 | each of the six shapes at the 110K tier: under 2 % near-white pixels, over 40 % dark, over 2 % lit, coloured rather than grey; the black hole has a dark shadow, a lensed arc above it and a brighter approaching side; the pointer moves the field; the shape fits across a phone; the same picture when GLSL's undefined cases return NaN; glow without float buffers; equal glow width at 1x and 2x |
+| `exposure.spec.ts` | 13 | each of the six shapes at the 110K tier: under 2 % near-white pixels, over 40 % dark, over 2 % lit, coloured rather than grey; the black hole has a dark shadow, a lensed arc above it and a brighter approaching side; the pointer moves the field; the shape fits across a phone; the same picture when GLSL's undefined cases return NaN; glow without float buffers; equal glow width at 1x and 2x; the same picture with and without thinning |
 
 **Refactor parity (6.0.0).** The full suite was run on the original single-file app (`ae65666`) and on this branch on the same machine:
 - Original: 83 / 83 passed, 24.8 min.

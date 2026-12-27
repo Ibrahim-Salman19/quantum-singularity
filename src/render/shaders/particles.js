@@ -342,6 +342,8 @@ export const PARTICLE_VERTEX_SHADER = /* glsl */`
         return mix(uRamp[i], uRamp[i + 1], s - float(i));
     }
 
+    const float FAINT = 0.016;    // peak light, where display white is 1
+
     void main() {
         uint  id = uint(gl_VertexID);
         vec3  r = hash3(id, 1u), q = hash3(id, 2u), e = hash3(id, 3u);
@@ -453,10 +455,22 @@ export const PARTICLE_VERTEX_SHADER = /* glsl */`
         light *= (1.0 + 3.5 * ember) * (1.0 + uAudioPulse * 0.30 + uAudioTreble * 0.15);
         light = light > 0.0 && light < 1e4 ? light : 0.0;     // false for NaN too
         vLight = ramp(b.heat) * light * 1.17;     // what the sprite's window takes away
+
+        // Particles too faint to see one by one still cost as much to draw as bright ones:
+        // on the black hole a third of them gave 5% of the light for 45% of the pixels. Keep
+        // a share of those in proportion to their light, and draw each kept one at the floor,
+        // so the sum stays the same. The ramp fades a particle in and out; it never pops.
+        float peak = max(vLight.r, max(vLight.g, vLight.b));
+        bool  drawnAtAll = true;
+        if (peak < FAINT) {
+            float keep = clamp((peak / FAINT * 1.25 - fract(e.x * 61.7)) * 4.0, 0.0, 1.0);
+            vLight *= keep * FAINT / max(peak, 1e-6);
+            drawnAtAll = keep > 0.0;
+        }
         vSprite = vec4(stretch > 0.01 ? streak / stretch : vec2(1.0, 0.0), 1.0, major / drawn);
 
         gl_PointSize = 3.6 * major;               // 1.8 sigma each way; the tail beyond costs fill and adds little light
-        gl_Position = magnified > 0.0 && mv.z < -0.5 ? projectionMatrix * vec4(mv, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
+        gl_Position = drawnAtAll && magnified > 0.0 && mv.z < -0.5 ? projectionMatrix * vec4(mv, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
     }
 `;
 
