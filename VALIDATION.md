@@ -1,6 +1,6 @@
 # Quantum Singularity: Validation Report
 
-**Version** 6.0.0 · **Date** 2026-11-22
+**Version** 6.0.0 plus the unreleased changes in [CHANGELOG.md](./CHANGELOG.md) · **Date** 2026-12-27
 
 **Environment**
 - Node 22
@@ -11,11 +11,11 @@ Every number in this report was produced by the commands shown. Performance figu
 
 | Layer | Command | Result |
 | :--- | :--- | :--- |
-| Static audit | `npm run test:static` | 11 / 11 checks pass |
-| Unit | `npm run test:unit` | 137 / 137 pass; 99.77 % lines, 94.58 % branches, 100 % functions |
-| Browser | `npm run test:e2e` | 91 / 91 pass |
+| Static audit | `npm run test:static` | 13 / 13 checks pass |
+| Unit | `npm run test:unit` | 155 / 155 pass; 99.81 % lines, 95.15 % branches, 100 % functions |
+| Browser | `npm run test:e2e` | 114 / 114 pass |
 
-CI (`.github/workflows/ci.yml`) runs the audit and the unit layer in parallel. Both gate two browser jobs: `test:fast` (logic, DOM, onboarding) and `test:gpu` (WebGL, camera, audio, CSP, exposure). Together the jobs cover all 16 spec files.
+CI (`.github/workflows/ci.yml`) runs the audit and the unit layer in parallel. Both gate two browser jobs: `test:fast` (logic, DOM, layout, loading, onboarding) and `test:gpu` (WebGL, controls, camera, audio, CSP, exposure). Together the jobs cover all 20 spec files, and the audit fails if a new one is left out.
 
 ---
 
@@ -30,7 +30,9 @@ CI (`.github/workflows/ci.yml`) runs the audit and the unit layer in parallel. B
 | Module graph | a relative import that does not resolve, or a named import the target does not export (in the browser, a SyntaxError that blanks the page) |
 | Unique DOM IDs | duplicate `id` attributes |
 | `getElementById` targets | code looking up an element that `index.html` does not contain |
-| Import map SRI coverage | an import-map module, or a dynamic `import()` of a CDN URL, without a `sha384` hash; version drift between Three.js addons or MediaPipe mirrors |
+| Library integrity | a vendored Three.js file that does not match its import-map hash or the installed npm release; a file anywhere in the import graph without a hash; a preload whose hash differs from the import map (the browser would download the file twice); version drift between MediaPipe mirrors |
+| Compact layout breakpoint | `main.js` and `styles.css` disagreeing about when the control panel becomes a drawer |
+| Test wiring | a spec file that no CI job runs; documents that disagree about how many tests there are |
 | Topology consistency | the slider range, keys `1`-`6`, `SHAPE_INFO`, the shader clamp and share-link validation disagreeing about how many topologies exist |
 | Deploy set | a file the site or `llms.txt` links to that is missing or excluded by `.vercelignore` |
 | `vercel.json` headers | CSP, HSTS, `nosniff` or Permissions-Policy missing |
@@ -46,12 +48,13 @@ CI (`.github/workflows/ci.yml`) runs the audit and the unit layer in parallel. B
 | Module | Lines | Branches | Functions |
 | :--- | ---: | ---: | ---: |
 | `audio/dsp.js` | 100.00 | 90.00 | 100.00 |
-| `core/device-profile.js` | 100.00 | 98.82 | 100.00 |
+| `core/device-profile.js` | 100.00 | 98.85 | 100.00 |
 | `core/math.js` | 100.00 | 96.30 | 100.00 |
+| `core/quality-governor.js` | 100.00 | 98.04 | 100.00 |
 | `gesture/classifier.js` | 99.26 | 88.61 | 100.00 |
 | `gesture/state-machine.js` | 100.00 | 95.00 | 100.00 |
 | `state/share-link.js` | 100.00 | 100.00 | 100.00 |
-| **All logic modules** | **99.77** | **94.58** | **100.00** |
+| **All logic modules** | **99.81** | **95.15** | **100.00** |
 
 Unit coverage measures the DOM-free modules. `src/main.js` (renderer, UI and device lifecycles) and the GLSL are exercised by the browser layer instead.
 
@@ -59,28 +62,32 @@ Unit coverage measures the DOM-free modules. `src/main.js` (renderer, UI and dev
 
 ## 3. Browser tests
 
-91 Playwright tests across 16 files, on headless Chromium. The camera tests use Chromium's fake video device, and the WebGL tests use SwiftShader.
+114 Playwright tests across 20 files, on headless Chromium. The camera tests use Chromium's fake video device, and the WebGL tests use SwiftShader.
 
 | File | Tests | Covers |
 | :--- | ---: | :--- |
 | `gesture-recognition.spec.ts` | 26 | geometry classifier per pose, scale invariance, palm-normal quality, malformed input, temporal activation / spike / release / switch, frame-rate independence, fusion boosts and `None` veto, NDC mapping isotropy and mirroring |
 | `audio-reactivity.spec.ts` | 9 | idle UI, band-bin mapping, onset firing and cooldown, enable/disable round trip, stale-session race |
 | `engineering-panel.spec.ts` | 9 | focus trap, `inert` background, mutual exclusion with the guide, live stats, GPU / draw-call readout, multi-pass draw-call counting |
+| `controls.spec.ts` | 8 | zoom that stays where it was put, shortcuts after a slider was used, action buttons, pause and redraw, saved pictures, reduced motion |
+| `url-state.spec.ts` | 8 | share-link round trip, clamping, `C` to copy, a blocked clipboard, a link opened in a tab that already shows the site, malformed hashes |
 | `gesture-state.spec.ts` | 6 | status badges and camera-toggle state |
 | `onboarding.spec.ts` | 6 | welcome card appears without taking focus; each choice dismisses it for good; returning visitors are not greeted |
 | `topologies.spec.ts` | 6 | six topologies, morph tweens, UI sync, keys `1`-`6` |
-| `url-state.spec.ts` | 6 | share-link round trip, clamping, `C` to copy, malformed hashes |
 | `audio-bands-4.spec.ts` | 5 | four-band split, clamping, zero-allocation output |
 | `dom.spec.ts` | 5 | header, HUD, presets, palettes, guide |
+| `layout.spec.ts` | 5 | controls reachable, no overlapping panels and no text under 10 px, from 375 px phones to 1600 px desktops, including tablets and window resizing |
+| `boot.spec.ts` | 4 | boots with every other host unreachable, contacts only font hosts before the camera is enabled, reports stalled and failed downloads |
+| `visibility-suspend.spec.ts` | 4 | camera and microphone teardown on tab hide, including while they are still starting, and restore |
 | `accessibility.spec.ts` | 3 | keyboard shortcuts, ARIA state, guide overlay |
 | `webgl.spec.ts` | 3 | WebGL 2 context, FPS HUD, focus mode |
-| `camera-pipeline.spec.ts` | 2 | full camera enable: model download and validation, WASM init, "Hand tracking active", toggle round trip |
-| `visibility-suspend.spec.ts` | 2 | render-loop suspension and camera/microphone teardown on tab hide |
+| `camera-pipeline.spec.ts` | 3 | full camera enable: model download and validation, WASM init, "Hand tracking active", toggle round trip, start from the second CDN mirror when the first is down |
+| `hand-gesture.spec.ts` | 1 | a photo of a V sign on the fake camera is recognised as VICTORY |
 | `shader-compile.spec.ts` | 1 | every shader compiles and links under WebGL 2 |
 | `csp.spec.ts` | 1 | the app boots under the exact production headers with zero `securitypolicyviolation` events |
 | `exposure.spec.ts` | 1 | the 110K-particle tier, rendered at a fixed simulated moment, has under 15 % near-white pixels and over 30 % dark ones |
 
-**Refactor parity.** The full suite was run on the original single-file app (`ae65666`) and on this branch on the same machine:
+**Refactor parity (6.0.0).** The full suite was run on the original single-file app (`ae65666`) and on this branch on the same machine:
 - Original: 83 / 83 passed, 24.8 min.
 - This branch: 89 / 89 passed, 23.7 min. `csp.spec.ts` was added while that run was in progress and passed on its own. After the final font-loading change, the CSP, onboarding, accessibility and DOM specs were run again; all 15 passed.
 
@@ -110,6 +117,18 @@ Each is pinned by a test marked `REGRESSION` (unit) or by the browser test named
 | Share link resets topology | links without `t` always opened the first shape | `Number(null) === 0` passed the range check |
 | Docs 404 in production | every markdown link in `llms.txt` and the sitemap returned 404 | `.vercelignore` excluded `*.md` (caught by the deploy-set audit) |
 | Higher tiers washed out to white | every visitor above the minimal tier saw a flat white disk instead of the accretion structure | additive particles summed far past display white on half-float targets, and coverage grew with the particle count; pinned by `exposure.spec.ts` and a `REGRESSION` unit test |
+| Dead page when a CDN stalled | no controls worked and nothing said why | Three.js came from a CDN and the page had no timeout; it is now vendored, and `boot.spec.ts` covers stalled and failed downloads |
+| Tablets had no controls | on an iPad Pro or Galaxy Tab neither the control panel nor the button that opens it was shown | the script tested for a touch screen, the stylesheet for a narrow one |
+| Quality stuck at the lowest step | under a 30 FPS cap the governor dropped to minimum resolution and stayed there | it assumed a low frame rate always means a slow GPU; pinned in `quality-governor.test.js` |
+| More than three flashes a second | beats could flash most of the screen up to 7 times a second, above the WCAG 2.3.1 limit | the onset cooldown was 140 ms |
+| CDN mirror never used | when jsdelivr failed on the MediaPipe runtime the camera did not start, although an unpkg fallback was in place | the fallback wrapped a call that only builds file names; the download happens later |
+| Camera live in a hidden tab | hiding the tab while the camera was starting left it running unseen | only an input that had finished starting was stopped |
+| Saving pictures killed the page | the 16th saved picture blanked the field for good, and pictures did not match the screen | each one opened its own WebGL context, and browsers drop the oldest of 16 |
+| Zoom sprang back | scrolling or pinching never lasted | the camera easing pulled every distance back to the default |
+| Shortcuts stopped working | no shortcut worked after a slider was used | sliders keep focus and were treated as text fields |
+| "Link copied!" when nothing was copied | the message appeared even if the browser refused | the rejected clipboard write was ignored |
+| Shared link ignored | opening one in a tab that already shows the site did nothing | the hash was read only at startup |
+| Blank field after a resize | resizing the window while paused cleared the picture | no frame was drawn until the visitor resumed |
 | Flaky camera tests | two specs occasionally waited out their full timeout | they raced the first-run guide's timer (fixed in `camera-pipeline` and `visibility-suspend`) |
 
 Earlier releases' suites caught three more, still covered:
@@ -144,7 +163,7 @@ The Performance score is not meaningful here. With no GPU, SwiftShader compiles 
 
 Findings handled:
 - **Render-blocking web fonts (fixed).** The Google Fonts stylesheet loads with `media="print"` and is switched to `all` when it arrives, so it never blocks first paint. The switch is in `src/fonts.js` rather than an inline `onload`, because the strict CSP forbids inline handlers.
-- **Minify / unused JavaScript (declined).** The source is served as readable native modules with no build step, so a reviewer can read exactly what runs. The unused-JS figure comes from loading complete Three.js and MediaPipe builds from a CDN.
+- **Minify / unused JavaScript (declined).** The source is served as readable native modules with no build step, so a reviewer can read exactly what runs. The unused-JS figure comes from loading the complete Three.js and MediaPipe builds.
 - **`color-contrast` on `#modal-launch` (false positive, verified).** Lighthouse reported 1.02:1. `getComputedStyle` showed the button's real colours are `rgb(11, 21, 18)` on `rgb(143, 203, 184)`, which is 10.09:1, above AAA. The audit had sampled the page background (`--bg`) instead of the button's own fill.
 
 ---
@@ -169,7 +188,7 @@ The suites use fake media devices and a software rasteriser. Checking on a real 
 
 **Profiling**
 
-10. Press `P`. On hardware with `EXT_disjoint_timer_query_webgl2`, a real GPU time in milliseconds appears, and it responds to the Bloom and Particle Scale sliders.
+10. Press `P`. On hardware with `EXT_disjoint_timer_query_webgl2`, a real GPU time in milliseconds appears, and it responds to the Bloom and Particle Scale sliders. It should also come back after a WebGL context loss (`WEBGL_lose_context` in the console); SwiftShader has no timer, so this has not been tested.
 
 ---
 

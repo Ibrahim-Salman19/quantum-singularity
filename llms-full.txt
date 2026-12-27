@@ -15,7 +15,7 @@ Quantum Singularity renders up to 110,000 particles in WebGL 2 and lets visitors
 2. **Hand gestures**: MediaPipe Tasks Vision (WASM) fused with a hand-written landmark-geometry classifier.
 3. **Microphone**: Web Audio FFT split into four bands plus an adaptive onset detector.
 
-It is a static site of native ES modules (`index.html` + `src/`) with an import map and no build step. There is no backend. External requests are limited to pinned CDN modules (Three.js, MediaPipe), the MediaPipe WASM runtime, the gesture model (downloaded once from Google model storage after the visitor grants camera access, then cached) and Google Fonts.
+It is a static site of native ES modules (`index.html` + `src/`) with an import map and no build step. There is no backend. Three.js is vendored and served from the same origin. On load the only external requests are to Google Fonts. After the visitor grants camera access, MediaPipe is loaded from a pinned CDN version (module and WASM runtime) and the gesture model is downloaded once from Google model storage, then cached.
 
 ---
 
@@ -26,11 +26,14 @@ It is a static site of native ES modules (`index.html` + `src/`) with an import 
 | `src/main.js` | Renderer, UI, camera and microphone lifecycles, render loop | no |
 | `src/core/math.js` | `clamp`, `lerp`, frame-rate-independent `approach`, One-Euro filter, seeded LCG | yes |
 | `src/core/device-profile.js` | GPU classification, quality tier, particle/DPR/inference budgets, `?quality=` parsing | yes |
+| `src/core/quality-governor.js` | Frame-time governor: refresh-rate estimate, frame-rate-cap detection, trial raises with back-off | yes |
 | `src/gesture/classifier.js` | Landmark geometry scores, MediaPipe category adapter, fusion | yes |
 | `src/gesture/state-machine.js` | EMA + hysteresis temporal debouncer | yes |
 | `src/audio/dsp.js` | FFT bin mapping, band levels, onset detection | yes |
 | `src/state/share-link.js` | URL-hash scene serialisation and validation | yes |
 | `src/render/shaders/` | Particle and cinematic post-processing GLSL | n/a |
+| `src/boot.js` | Notice for a stalled or failed load, outside the module graph | no |
+| `vendor/three-0.185.1/` | The 13 Three.js files the site loads, unmodified | n/a |
 
 ---
 
@@ -95,7 +98,7 @@ Morphing linearly interpolates between adjacent topologies over 820 ms; the seco
 | Mids | 250-2000 Hz | hue rotation |
 | Treble | 2-8 kHz | curl-turbulence amplitude, particle energy |
 
-Bass also swells the field radially. **Onset**: a pulse fires when `bass > 1.4 × slowAverage + 0.05`, with a 140 ms cooldown. The pulse flashes particle energy and bloom and then decays. Because the threshold follows the signal's own running average, beat detection works at any loudness without calibration. Bin boundaries are computed once per stream from the sample rate.
+Bass also swells the field radially. **Onset**: a pulse fires when `bass > 1.4 × slowAverage + 0.05`, with a 340 ms cooldown, which keeps flashes to three in any second (WCAG 2.3.1). The pulse flashes particle energy and bloom and then decays; under `prefers-reduced-motion` it is not shown. Because the threshold follows the signal's own running average, beat detection works at any loudness without calibration. Bin boundaries are computed once per stream from the sample rate.
 
 ---
 
@@ -110,14 +113,14 @@ Bass also swells the field radially. **Onset**: a pulse fires when `bass > 1.4 �
 | medium | 82,000 | 52,000 | 1.75 | 26 Hz |
 | high | 110,000 | 52,000 | 2.0 | 26 Hz |
 
-At runtime a governor moves the pixel ratio and draw range toward the target frame rate (58 FPS on desktop, 50 on mobile and the minimal tier), with a dead zone and cooldown so it does not oscillate. `?quality=minimal|low|medium|high` (aliases: `ultra`, `potato`) pins a tier and disables the governor.
+At runtime a governor moves the pixel ratio and draw range toward the target frame rate (58 FPS on desktop, 50 on mobile and the minimal tier), with a dead zone and cooldown. The refresh rate is estimated from the 10th percentile of frame times. If the lowest quality is less than 1.15 times faster than the highest, something other than resolution limits the rate and full quality is restored. A raise that makes the frame rate fall is undone, and the wait before the next attempt doubles. `?quality=minimal|low|medium|high` (aliases: `ultra`, `potato`) pins a tier and disables the governor.
 
 ---
 
 ## 7. Security and privacy
 
 - **CSP**: `script-src 'self' 'sha256-…' 'wasm-unsafe-eval' blob:` plus the two CDN origins. There is no `'unsafe-inline'`; the only inline script, the import map, is allowed by its hash, which the static audit recomputes. A browser test boots the app under the exact production headers and fails on any CSP violation.
-- **SRI**: every import-map module (Three.js core, 6 addons, both MediaPipe mirrors) carries a `sha384` integrity hash. The MediaPipe WASM files and the model are fetched by MediaPipe's own loader; the model is validated by file signature and size, then cached in CacheStorage with poison eviction.
+- **SRI**: every library module (all 13 vendored Three.js files, both MediaPipe mirrors) carries a `sha384` integrity hash. The MediaPipe WASM files and the model are fetched by MediaPipe's own loader; the model is validated by file signature and size, then cached in CacheStorage with poison eviction.
 - **Other headers**: HSTS, `nosniff`, `X-Frame-Options: DENY`, COOP same-origin, and a Permissions-Policy limiting camera and microphone to this origin.
 - **Privacy**: camera and microphone are requested only on click (the camera before the model downloads). Streams stop when the tab is hidden and resume only if they were on. The app itself sets no cookies and runs no analytics; the in-app privacy note discloses that the MediaPipe library may send non-image usage metrics.
 
@@ -125,9 +128,9 @@ At runtime a governor moves the pixel ratio and draw range toward the target fra
 
 ## 8. Testing
 
-- **Static audit** (`scripts/static_audit.js`, 11 checks): module entry points, JS syntax, the module graph (relative imports resolve to real exports), unique DOM IDs, `getElementById` targets, SRI coverage, topology binding consistency, the deploy set (no referenced file excluded by `.vercelignore`), header presence, the strict-CSP hash, and PWA assets.
-- **Unit** (`node --test`, 137 tests): every pure module. Coverage thresholds are enforced in CI (currently 99.8 % lines, 94.6 % branches, 100 % functions).
-- **Browser** (Playwright, 91 tests, headless Chromium with SwiftShader): gesture recognition on synthetic 21-landmark poses, the camera pipeline with a fake device, shader compilation, accessibility and focus traps, topology bindings, share links, tab-hide teardown, first-run onboarding, the production CSP, and an exposure check that renders the 110K-particle tier and fails on a white-out.
+- **Static audit** (`scripts/static_audit.js`, 13 checks): module entry points, JS syntax, the module graph (relative imports resolve to real exports), unique DOM IDs, `getElementById` targets, library integrity (vendored files against their hashes and the npm release), the compact-layout breakpoint, topology binding consistency, test wiring (every spec file runs in CI, documented counts agree), the deploy set (no referenced file excluded by `.vercelignore`), header presence, the strict-CSP hash, and PWA assets.
+- **Unit** (`node --test`, 155 tests): every pure module. Coverage thresholds are enforced in CI (currently 99.8 % lines, 95.2 % branches, 100 % functions).
+- **Browser** (Playwright, 114 tests, headless Chromium with SwiftShader): gesture recognition on synthetic 21-landmark poses, the camera pipeline with a fake device, shader compilation, accessibility and focus traps, topology bindings, share links, zoom, pause and saved pictures, layout from phone to desktop, stalled and failed downloads, tab-hide teardown, first-run onboarding, the production CSP, and an exposure check that renders the 110K-particle tier and fails on a white-out.
 
 ```bash
 npm ci && npx playwright install chromium

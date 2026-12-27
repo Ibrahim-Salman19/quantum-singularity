@@ -78,7 +78,7 @@ async function boot(page, url) {
         if (await page.evaluate(() => window.__qsReady === true)) {
             // An installed clock keeps running in real time; pause it so that only
             // step() advances it, one frame at a time.
-            await page.clock.pauseAt(await page.evaluate(() => Date.now() + 100));
+            await page.clock.pauseAt(await page.evaluate(() => Date.now() + 5000));
             return;
         }
         await new Promise((resolve) => setTimeout(resolve, 250));

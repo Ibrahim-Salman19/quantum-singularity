@@ -4,12 +4,35 @@
 
 ### Changed
 - **Live address**: the site moved to https://quantumsingularity.vercel.app/.
+- **Three.js is served from the site itself**: the 13 files it loads are committed in `vendor/` instead of coming from jsdelivr. The page no longer needs a second host to work, and on load it contacts only its own origin and Google Fonts. The old import map also hashed only 7 of the 13 files, leaving out `three.core.js`, the largest. `npm run vendor` updates the version, the hashes and the CSP together.
+- **Legible interface**: most text was between 6 and 10 px. Labels are now at least 10 px and reading text 11 to 13 px, the faint grey is lighter, and the title has a dark backing so it stays readable over a bright field.
+- **Save image (`S`)** now saves what is on screen, bloom included, at up to twice the window size. It used to render a separate scene without bloom and with points at half size.
+- **Pause** stops the field, not the page: a paused field can be turned, zoomed and recoloured.
+- **Adaptive quality** moved into `src/core/quality-governor.js`, with unit tests.
 
 ### Fixed
+- **Dead page when a download stalled**: the page looked ready, but no control worked and no message appeared. It now says so after 12 seconds, or at once if a file fails to load.
+- **Flashing limit**: beats could flash most of the screen up to 7 times a second. They are now limited to three in any second (WCAG 2.3.1), and there is no beat flash at all under `prefers-reduced-motion`.
+- **Camera left on in a hidden tab**: hiding the tab while the camera or microphone was still starting let it come up unseen. It is now stopped, and comes back with the tab.
+- **Camera start depended on one CDN**: the unpkg mirror for the MediaPipe runtime could never be reached, so any jsdelivr failure stopped hand tracking. Each mirror is now tried through the whole start-up, and a host that hangs is skipped after 12 seconds.
+- **No controls on tablets**: an iPad Pro or Galaxy Tab got neither the control panel nor the button that opens it. The same happened to a desktop window opened narrow and then widened.
+- **Quality stuck at the lowest step**: under a 30 FPS cap (battery savers) the governor lowered the resolution to the minimum, gained nothing and never recovered. On hardware just short of the target it kept switching back and forth.
+- **Zoom sprang back** to the default distance after every scroll or pinch.
+- **Shortcuts stopped working** as soon as a slider had been used.
+- **Saving 16 pictures destroyed the field**: each opened a new WebGL context, and browsers drop the oldest.
+- **"Link copied!" was shown even when nothing was copied.** If the browser refuses, the link is now put in the address bar and the message says so.
+- **A shared link opened in a tab that already shows the site was ignored.**
+- **Resizing the window while paused blanked the field.**
+- **Overlapping panels** on phones in landscape and at about 1024 px, where the status bar covered the control panel.
+- **GPU timer after a context loss**: the stats readout kept using timer objects from the lost context.
+- **Flaky exposure test**: it paused the fake clock 100 ms ahead, which failed when the machine was slower than that to answer.
 - **Slow hand tracking without a GPU**: on a software renderer (SwiftShader, llvmpipe, Microsoft Basic Render Driver), the MediaPipe "GPU" delegate is emulated on the CPU. Under SwiftShader its first inference took 24 s and later ones 2.6 s, against 5.7 s and 1.2 s for the CPU delegate. The recognizer now uses the CPU delegate there. A real GPU still tries the GPU delegate first.
 - **Permissions-Policy warning**: `bluetooth` is not a policy-controlled feature in Chromium, which logged a warning on every page load.
 
 ### Added
+- **Pause, Copy link, Save image and Reset buttons** in the control panel. These were keyboard-only, so phones and tablets had no way to use them.
+- **Tests**: 17 unit tests and 22 browser tests (`controls`, `layout` and `boot` specs, and additions to `url-state`, `visibility-suspend` and `camera-pipeline`) covering everything above except the GPU timer, which needs real hardware.
+- **Static audit**: 13 checks. It now recomputes the hashes of the vendored files, compares them with the npm release, checks that the script and stylesheet agree on the layout breakpoint, and checks that every spec file runs in CI.
 - **End-to-end hand test**: the fake camera shows a photo of a V sign, and the test requires a confirmed VICTORY. The camera test before it only checked the no-hand state.
 
 ## [6.0.0] - 2026-11-22 (Modular Architecture, Unit-Tested Core, Strict CSP)

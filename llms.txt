@@ -19,9 +19,9 @@ Quantum Singularity is an interactive computational-art piece and an engineering
 - **Seeded Fisher-Yates index shuffle**: decorrelates buffer order from spatial position, so trimming the draw range under load thins the field uniformly instead of clipping its outer edge.
 - **Gesture fusion**: MediaPipe's gesture classifier is blended with an orientation-invariant landmark-geometry classifier. Geometry weight is 0.30-0.46 depending on palm-normal quality, with agreement boosts and a "None" veto.
 - **Time-based gesture state machine**: EMA smoothing (45 ms attack, 130 ms release) plus activate/switch/hold/release hysteresis expressed in seconds, so behaviour is identical at 30 and 144 Hz. Each sample's confirm contribution is capped, so confirmation needs at least two agreeing samples even at 8 Hz inference.
-- **4-band audio DSP**: sub-bass 20-80 Hz, mid-bass 80-250 Hz, mids 250-2000 Hz, treble 2-8 kHz, with an adaptive onset detector (bass > 1.4 × running average + 0.05, 140 ms cooldown).
-- **Adaptive quality**: device and GPU classification (software, integrated, discrete) picks a tier at boot; pixel ratio and particle count then follow measured frame time. `?quality=minimal|low|medium|high` pins a tier.
-- **Privacy**: camera and microphone are opt-in and processed locally. No analytics or cookies. Three.js and MediaPipe load from pinned CDN versions with SRI; the gesture model is fetched once from Google model storage and cached.
+- **4-band audio DSP**: sub-bass 20-80 Hz, mid-bass 80-250 Hz, mids 250-2000 Hz, treble 2-8 kHz, with an adaptive onset detector (bass > 1.4 × running average + 0.05, 340 ms cooldown so that beats flash at most three times a second).
+- **Adaptive quality**: device and GPU classification (software, integrated, discrete) picks a tier at boot; pixel ratio and particle count then follow measured frame time, and quality is restored when lowering it does not help (for example under a 30 FPS cap). `?quality=minimal|low|medium|high` pins a tier.
+- **Privacy**: camera and microphone are opt-in and processed locally. No analytics or cookies. Three.js is served from the site itself. MediaPipe (pinned CDN version, SRI on its module) and the gesture model (Google model storage, cached) are fetched only after the camera is enabled. Google Fonts is the only third party contacted on load.
 
 ## Topologies
 
@@ -36,12 +36,13 @@ Quantum Singularity is an interactive computational-art piece and an engineering
 
 - `1`-`6`: switch topology
 - `H`: guide · `B`: build notes · `P`: performance stats (GPU time, draw calls)
-- `F`: focus mode · `C`: copy share link · `R`: reset controls · `Space`: pause · `Esc`: close panel
+- `F`: focus mode · `C`: copy share link · `S`: save a PNG · `R`: reset controls and view · `Space`: pause · `Esc`: close panel
+- Drag to turn, scroll or pinch to zoom, double-click for the default distance
 
 ## Technology Stack
 
-- **Graphics**: Three.js 0.185.1 (SRI-pinned), WebGL 2, custom GLSL shaders, bloom and a cinematic post pass.
+- **Graphics**: Three.js 0.185.1 (vendored, SRI-pinned), WebGL 2, custom GLSL shaders, bloom and a cinematic post pass.
 - **Machine learning**: MediaPipe Tasks Vision 0.10.35 (WASM, on-device).
 - **Audio**: Web Audio API AnalyserNode.
-- **Testing**: 137 Node unit tests (≈99.8 % line coverage of logic modules), 91 Playwright browser tests, 11-check static audit, all gated in GitHub Actions.
+- **Testing**: 155 Node unit tests (≈99.8 % line coverage of logic modules), 114 Playwright browser tests, 13-check static audit, all gated in GitHub Actions.
 - **Delivery**: static files on Vercel, strict CSP (no `'unsafe-inline'` script), HSTS, same-origin camera/microphone policy.

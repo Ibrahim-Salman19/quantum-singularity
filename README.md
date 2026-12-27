@@ -33,7 +33,7 @@ and drift under your mouse, all computed in the browser and with nothing uploade
    | ✋ Open palm | Move your hand closer or further to zoom |
    | ✌️ Victory | Slide sideways to add turbulence |
 
-3. **Click "Enable microphone"** and play some music. Bass swells the field, mids shift its colour, treble roughens it and every beat flashes it.
+3. **Click "Enable microphone"** and play some music. Bass swells the field, mids shift its colour, treble roughens it and beats flash it, at most three times a second.
 4. **Press `1`-`6`** to morph between six mathematical shapes, `F` for a clean full-screen view and `H` for the guide.
 
 Camera and microphone are opt-in. Video and audio are analysed on your device and never leave the browser.
@@ -49,10 +49,10 @@ Camera and microphone are opt-in. Video and audio are analysed on your device an
 | **On-device ML, fused with geometry** | MediaPipe's gesture model is blended with a hand-written landmark classifier, weighted by how well the palm faces the camera, then debounced by a time-based state machine. |
 | **Zero CPU particle work** | The particle field has no position buffer. Every position is computed in the vertex shader from a shuffled index, so the CPU uploads nothing per frame. |
 | **Frame-rate independent everywhere** | Smoothing, debouncing and easing run on elapsed seconds, not frame counts, and behave the same at 30 Hz and 144 Hz. This is pinned by tests at 30/60/120/144 Hz. |
-| **Adapts to the device** | GPU and device probing picks a tier at boot (software renderer, integrated or discrete GPU), then pixel ratio and particle count follow the measured frame time. |
-| **Tested like a product** | 137 unit tests (99.8 % line coverage of the logic modules), 91 browser tests in headless Chromium, and an 11-check static audit, all gated in CI. |
-| **Locked-down delivery** | Strict CSP with no `'unsafe-inline'` script, SRI hashes on every CDN module, HSTS and a same-origin camera/microphone policy. A browser test boots the app under the exact production headers. |
-| **No build step** | Native ES modules and an import map. The repository is the deployable site. |
+| **Adapts to the device** | GPU and device probing picks a tier at boot (software renderer, integrated or discrete GPU), then pixel ratio and particle count follow the measured frame time. Quality is only given up while that actually makes the display faster. |
+| **Tested like a product** | 155 unit tests (99.8 % line coverage of the logic modules), 114 browser tests in headless Chromium, and a 13-check static audit, all gated in CI. |
+| **Locked-down delivery** | Strict CSP with no `'unsafe-inline'` script, `sha384` hashes on every library module, HSTS and a same-origin camera/microphone policy. A browser test boots the app under the exact production headers. |
+| **No build step** | Native ES modules and an import map. Three.js is committed in `vendor/`, so the repository is the deployable site and runs without any CDN. |
 
 ---
 
@@ -107,9 +107,9 @@ The in-app **Build** panel (`B`) and **Stats** readout (`P`, which shows GPU tim
 
 | Layer | What runs | Where |
 | :--- | :--- | :--- |
-| **Static audit** | 11 checks: JS syntax, module graph (imports resolve to real exports), unique DOM IDs, every `getElementById` target exists, SRI coverage of every CDN import, strict-CSP hash of the import map, topology bindings, and that every deployed reference exists and is not excluded from the deploy | `npm run test:static` |
-| **Unit** | 137 tests on the pure logic modules (gesture classifier, fusion and state machine, audio DSP, device tiering, share links, maths), with coverage thresholds enforced: 99.8 % lines, 94.6 % branches, 100 % functions | `npm run test:unit` |
-| **Browser** | 91 Playwright specs on headless Chromium with SwiftShader: real camera pipeline with a fake device, shader compilation, an exposure check that fails if the largest tier renders white, modal focus traps, keyboard map, first-run flow, tab-hide teardown, and the full app under the production CSP | `npm run test:e2e` |
+| **Static audit** | 13 checks, including: JS syntax, module graph (imports resolve to real exports), every `getElementById` target exists, the vendored Three.js files match their import-map hashes and the npm release, strict-CSP hash of the import map, topology bindings, every spec file runs in CI, and every deployed reference exists and is not excluded from the deploy | `npm run test:static` |
+| **Unit** | 155 tests on the pure logic modules (gesture classifier, fusion and state machine, audio DSP, device tiering, quality governor, share links, maths), with coverage thresholds enforced: 99.8 % lines, 95.2 % branches, 100 % functions | `npm run test:unit` |
+| **Browser** | 114 Playwright tests on headless Chromium with SwiftShader: real camera pipeline with a fake device, shader compilation, an exposure check that fails if the largest tier renders white, modal focus traps, keyboard map, layout from phone to desktop, stalled and failed downloads, first-run flow, tab-hide teardown, and the full app under the production CSP | `npm run test:e2e` |
 
 CI runs the audit and unit tests first, then the browser suites in parallel. Writing the unit layer found real bugs, each now pinned by a regression test:
 
@@ -144,7 +144,9 @@ npm run test:unit               # fast: logic only, with coverage
 
 **Quality override.** Add `?quality=minimal|low|medium|high` to the URL to pin a tier and disable adaptive quality. This is useful on a weak machine, or to see the full 110,000-particle field on a strong one.
 
-**Share a scene.** Press `C` to copy a link that restores the current shape, palette and slider values.
+**Share a scene.** Press `C` to copy a link that restores the current shape, palette and slider values, or `S` to save a PNG of the view.
+
+**Update Three.js.** `npm install --save-dev --save-exact three@<version> && npm run vendor` copies the files the site uses into `vendor/` and rewrites the import map, its hashes and the CSP. `npm run test:static` checks the result.
 
 <details>
 <summary><b>Project structure</b></summary>
@@ -153,25 +155,29 @@ npm run test:unit               # fast: logic only, with coverage
 index.html                 markup, import map (SRI-pinned), metadata
 src/
   main.js                  app wiring: renderer, UI, camera/mic lifecycles, render loop
+  boot.js                  tells the visitor when loading stalls or fails
   styles.css
   core/math.js             frame-rate-independent easing, One-Euro filter, seeded LCG
   core/device-profile.js   GPU/device classification → quality tier and budgets
+  core/quality-governor.js when to trade resolution for frame rate, and when not to
   gesture/classifier.js    landmark geometry scoring + neural/geometry fusion
   gesture/state-machine.js EMA + hysteresis gesture debouncer
   audio/dsp.js             FFT band mapping, band levels, onset detection
   state/share-link.js      URL-hash scene serialisation and validation
   render/shaders/          particle field and cinematic post-processing GLSL
+vendor/three-0.185.1/      the 13 Three.js files the site loads, unmodified (npm run vendor)
 tests/
   unit/                    node --test suites for every src/ logic module
   fixtures/hand-poses.mjs  synthetic 21-landmark hand poses
   *.spec.ts                Playwright browser suites
 scripts/
   static_audit.js          pre-test static checks
+  vendor-three.mjs         copies Three.js from node_modules and pins its hashes
   capture-media.mjs        regenerates the README media deterministically
 vercel.json                security headers (CSP, HSTS, Permissions-Policy)
 ```
 
-Every module in `src/` except `main.js` is pure, with no DOM access and no Three.js dependency, so the logic that matters is tested directly in Node rather than through a browser.
+Every module in `src/` except `main.js` and two short browser scripts (`boot.js`, `fonts.js`) is pure, with no DOM access and no Three.js dependency, so the logic that matters is tested directly in Node rather than through a browser.
 </details>
 
 ---
@@ -179,10 +185,10 @@ Every module in `src/` except `main.js` is pure, with no DOM access and no Three
 ## Privacy, security and accessibility
 
 - **Privacy.** Camera and microphone are requested only on an explicit click, the camera before the ML model downloads, so declining costs nothing. Frames and audio are processed locally. Both streams stop when the tab is hidden and resume only if they were on. The app sets no cookies and runs no analytics (the in-app note discloses that the MediaPipe library may send non-image usage metrics).
-- **Network.** Three.js and MediaPipe load from pinned CDN versions, each module checked against a `sha384` hash. The gesture model is downloaded from Google's model storage once, validated by its file signature and cached.
+- **Network.** Until you enable the camera, the page contacts only its own origin and Google Fonts. Enabling the camera downloads MediaPipe from a pinned CDN version (its module is checked against a `sha384` hash; the WASM files it then loads are not) and the gesture model from Google's model storage, which is validated by its file signature and cached.
 - **Headers.** A strict Content-Security-Policy (the single inline script, the import map, is allowed by its SHA-256), HSTS, `nosniff`, `X-Frame-Options: DENY` and a Permissions-Policy limiting camera and microphone to this origin.
-- **Accessibility.** Everything is reachable from the keyboard. Modals trap and restore focus with an `inert` background. The app respects `prefers-reduced-motion` and `prefers-reduced-transparency`.
-- **Resilience.** The app degrades gracefully without WebGL 2 or float render targets, or with a GPU timer, a CDN, a camera or `localStorage` missing. It also survives WebGL context loss and restore.
+- **Accessibility.** Everything is reachable from the keyboard. Modals trap and restore focus with an `inert` background. The app respects `prefers-reduced-motion` (no auto-rotation, no beat flash, slowest starting speed) and `prefers-reduced-transparency`. Beat flashes are limited to three per second for everyone (WCAG 2.3.1), and interface text is at least 10 px on every screen.
+- **Resilience.** The app degrades gracefully without WebGL 2 or float render targets, or with a GPU timer, a CDN, a camera, the clipboard or `localStorage` missing. A stalled or failed download shows a message instead of a dead page. The app also survives WebGL context loss and restore.
 
 **Requirements:** a browser with WebGL 2 and import maps (any current Chrome, Edge, Firefox or Safari). Hand tracking needs a webcam, and hardware acceleration is strongly recommended. The CI suite runs on Chromium.
 
@@ -195,8 +201,10 @@ Every module in `src/` except `main.js` is pure, with no DOM access and no Three
 | `1`-`6` | Switch topology | `F` | Focus mode |
 | `H` | Guide | `B` | Build notes |
 | `P` | Performance stats | `C` | Copy share link |
-| `R` | Reset controls | `Space` | Pause |
-| `Esc` | Close panel | | |
+| `S` | Save a PNG | `Space` | Pause |
+| `R` | Reset controls and view | `Esc` | Close panel |
+
+Drag to turn the view, scroll or pinch to zoom, double-click to return to the default distance. Pause, Copy link, Save image and Reset are also buttons at the top of the control panel.
 
 ---
 
