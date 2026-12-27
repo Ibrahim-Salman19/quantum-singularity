@@ -50,7 +50,7 @@
         --line-strong: rgba(222, 235, 229, 0.22);
         --text: #edf1ee;
         --text-2: #a7b1ad;
-        --text-3: #747f7b;
+        --text-3: #8b9692;
         --accent: #8fcbb8;
         --accent-soft: rgba(143, 203, 184, 0.11);
         --danger: #d88f8f;
@@ -96,22 +96,41 @@
         -webkit-backdrop-filter: blur(18px) saturate(115%);
     }
 
+    /* A column from the top of the screen to the bottom margin: the control panel takes
+       what the title block leaves and scrolls, whatever height the text comes to. */
     #ui {
         top: 24px;
+        bottom: 24px;
         left: 24px;
+        display: flex;
+        flex-direction: column;
         width: 306px;
         z-index: 100;
     }
+    #info { flex: none; }
     #info {
+        position: relative;
         margin-bottom: 14px;
         padding: 2px 2px 0;
+    }
+    /* The title block has no panel, so bright particles used to pass straight behind
+       the text. This keeps them visible around it and dark underneath it. */
+    #info::before {
+        content: '';
+        position: absolute;
+        inset: -24px -34px -14px -24px;
+        z-index: -1;
+        pointer-events: none;
+        background: linear-gradient(100deg, rgba(8,10,10,.86) 55%, rgba(8,10,10,.55) 80%, transparent);
+        -webkit-mask-image: linear-gradient(#000 78%, transparent);
+        mask-image: linear-gradient(#000 78%, transparent);
     }
     .info-kicker,
     .panel-label {
         display: block;
         margin-bottom: 8px;
         color: var(--accent);
-        font: 500 9px/1.2 'JetBrains Mono', monospace;
+        font: 500 11px/1.2 'JetBrains Mono', monospace;
         letter-spacing: .13em;
         text-transform: uppercase;
     }
@@ -136,25 +155,20 @@
         max-width: 286px;
         margin-top: 5px;
         color: var(--text-2);
-        font-size: 11.5px;
+        font-size: 13px;
         font-weight: 400;
         line-height: 1.5;
         letter-spacing: -.005em;
     }
     .info-meta {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 5px 12px;
+        display: grid;
+        grid-template-columns: max-content max-content;
+        gap: 4px 20px;
         margin-top: 11px;
         color: var(--text-3);
-        font: 500 8.5px/1.4 'JetBrains Mono', monospace;
+        font: 500 10.5px/1.4 'JetBrains Mono', monospace;
         text-transform: uppercase;
         letter-spacing: .055em;
-    }
-    .info-meta span + span::before {
-        content: '/';
-        margin-right: 12px;
-        color: rgba(222,235,229,.20);
     }
     .help-badge-btn,
     .hud-help-btn {
@@ -168,7 +182,7 @@
         background: rgba(255,255,255,.025);
         box-shadow: none;
         color: var(--text-2);
-        font-size: 9.5px;
+        font-size: 11.5px;
         font-weight: 500;
         white-space: nowrap;
         transition: color .18s var(--ease), background .18s var(--ease), border-color .18s var(--ease), transform .18s var(--ease);
@@ -191,12 +205,13 @@
         border: 1px solid var(--line);
         border-radius: 5px;
         color: var(--text-3);
-        font: 500 8px/1 'JetBrains Mono', monospace;
+        font: 500 10px/1 'JetBrains Mono', monospace;
     }
 
     #controls {
+        flex: 0 1 auto;
+        min-height: 0;
         width: 306px;
-        max-height: calc(100dvh - 216px);
         padding: 0;
         gap: 0;
         overflow-y: auto;
@@ -209,30 +224,44 @@
         display: flex;
         align-items: center;
         justify-content: space-between;
-        min-height: 40px;
+        min-height: 34px;
         padding: 0 14px;
         border-bottom: 1px solid var(--line);
         color: var(--text-2);
-        font-size: 10px;
+        font-size: 12px;
         font-weight: 500;
     }
-    .control-hint {
-        color: var(--text-3);
-        font: 500 8px/1 'JetBrains Mono', monospace;
-        text-transform: uppercase;
-        letter-spacing: .05em;
+    .control-actions {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        border-bottom: 1px solid var(--line);
     }
+    .control-actions button {
+        min-height: 34px;
+        padding: 0 4px;
+        border: 0;
+        background: transparent;
+        color: var(--text-2);
+        font-size: 11.5px;
+        font-weight: 500;
+        white-space: nowrap;
+        transition: color .18s var(--ease), background .18s var(--ease);
+    }
+    .control-actions button + button { border-left: 1px solid var(--line); }
+    .control-actions button:hover { background: rgba(255,255,255,.045); color: var(--text); }
+    /* The panel clips its overflow, so the ring goes inside. */
+    .control-actions button:focus-visible { outline-offset: -3px; }
     .control-section {
         display: grid;
-        gap: 10px;
-        padding: 13px 14px 14px;
+        gap: 8px;
+        padding: 11px 14px;
         border-bottom: 1px solid var(--line);
     }
     .control-section:last-child { border-bottom: 0; }
     .section-label {
         padding: 0;
         color: var(--text-3);
-        font: 500 8px/1.2 'JetBrains Mono', monospace;
+        font: 500 10px/1.2 'JetBrains Mono', monospace;
         text-transform: uppercase;
         letter-spacing: .09em;
     }
@@ -247,7 +276,7 @@
         border-radius: 7px;
         background: rgba(255,255,255,.018);
         color: var(--text-2);
-        font-size: 9.5px;
+        font-size: 11.5px;
         font-weight: 500;
         letter-spacing: 0;
         text-align: left;
@@ -270,7 +299,7 @@
     .cg {
         display: flex;
         flex-direction: column;
-        gap: 5px;
+        gap: 2px;
     }
     .cg label {
         display: flex;
@@ -278,7 +307,7 @@
         justify-content: space-between;
         gap: 10px;
         color: var(--text-2);
-        font-size: 9.5px;
+        font-size: 11.5px;
         font-weight: 400;
     }
     .cg label > span:first-child {
@@ -294,7 +323,7 @@
         border-radius: 0;
         background: transparent;
         color: var(--text);
-        font: 500 9px/1 'JetBrains Mono', monospace;
+        font: 500 11px/1 'JetBrains Mono', monospace;
     }
     input[type=range] {
         -webkit-appearance: none;
@@ -359,7 +388,7 @@
         background: var(--surface-strong);
         color: var(--text);
         box-shadow: none;
-        font-size: 10px;
+        font-size: 12px;
     }
 
     #nui {
@@ -399,7 +428,7 @@
         min-height: 32px;
         margin: 0 0 10px;
         color: var(--text-2);
-        font-size: 10px;
+        font-size: 12px;
         font-weight: 400;
         line-height: 1.45;
         transition: color .2s var(--ease);
@@ -413,7 +442,7 @@
         border-radius: 8px;
         background: var(--accent-soft);
         color: #cce8df;
-        font-size: 10px;
+        font-size: 12px;
         font-weight: 600;
         letter-spacing: 0;
         transition: background .18s var(--ease), border-color .18s var(--ease), color .18s var(--ease), transform .18s var(--ease), opacity .18s var(--ease);
@@ -454,7 +483,7 @@
     .legend {
         display: grid;
         gap: 0;
-        font-size: 9.5px;
+        font-size: 11.5px;
         line-height: 1.2;
         color: var(--text-2);
     }
@@ -472,7 +501,7 @@
         font-weight: 500;
     }
     .legend .badge { display: none; }
-    .gesture-code { font-size: 9px; }
+    .gesture-code { font-size: 11px; }
     .gesture-readout {
         display: flex;
         align-items: center;
@@ -484,13 +513,13 @@
         min-height: 14px;
         margin: 0;
         color: var(--text);
-        font: 500 8.5px/1.3 'JetBrains Mono', monospace;
+        font: 500 10.5px/1.3 'JetBrains Mono', monospace;
         letter-spacing: .04em;
         text-transform: uppercase;
     }
     #backend-badge {
         color: var(--text-3);
-        font: 500 8px/1.3 'JetBrains Mono', monospace;
+        font: 500 10px/1.3 'JetBrains Mono', monospace;
         white-space: nowrap;
     }
     #gbar-wrap {
@@ -507,7 +536,7 @@
         display: block;
         margin-top: 9px;
         color: var(--text-3);
-        font-size: 8.3px;
+        font-size: 10.5px;
         line-height: 1.4;
         text-align: left;
     }
@@ -531,7 +560,7 @@
     .sub-status {
         margin: 0;
         color: var(--text-3);
-        font-size: 8.5px;
+        font-size: 10.5px;
         line-height: 1.4;
     }
 
@@ -539,6 +568,8 @@
         left: 50%;
         bottom: 24px;
         transform: translateX(-50%);
+        width: max-content;
+        max-width: calc(100vw - 48px);
         display: grid;
         grid-template-columns: repeat(3, auto) auto auto auto;
         align-items: stretch;
@@ -551,10 +582,10 @@
     .hud-item {
         display: grid;
         gap: 3px;
-        min-width: 118px;
-        padding: 9px 13px 8px;
+        min-width: 104px;
+        padding: 9px 12px 8px;
         color: var(--text-2);
-        font-size: 8.5px;
+        font-size: 10.5px;
         font-weight: 500;
         letter-spacing: .02em;
         text-transform: none;
@@ -562,7 +593,7 @@
     .hud-item + .hud-item { border-left: 1px solid var(--line); }
     .hud-label {
         color: var(--text-3);
-        font: 500 7px/1 'JetBrains Mono', monospace;
+        font: 500 10px/1 'JetBrains Mono', monospace;
         text-transform: uppercase;
         letter-spacing: .08em;
     }
@@ -570,12 +601,13 @@
     #hud-particles,
     #hud-fps {
         color: var(--text);
-        font: 500 8.5px/1.2 'JetBrains Mono', monospace;
+        font: 500 10.5px/1.2 'JetBrains Mono', monospace;
         text-shadow: none;
     }
     .hud-help-btn {
         margin: 0;
-        min-width: 74px;
+        min-width: 70px;
+        padding: 0 9px;
         height: auto;
         min-height: 100%;
         border: 0;
@@ -615,8 +647,35 @@
     #pointer-reticle::after { top: 11px; left: 2px; width: 20px; height: 1px; }
     #pointer-reticle.active { opacity: .88; visibility: visible; scale: 1; }
 
+    #toast {
+        position: fixed;
+        z-index: 700;
+        left: 50%;
+        bottom: calc(max(24px, env(safe-area-inset-bottom)) + 62px);
+        max-width: calc(100vw - 32px);
+        padding: 10px 14px;
+        border: 1px solid var(--line-strong);
+        border-radius: 8px;
+        background: var(--surface-strong);
+        color: var(--text);
+        font-size: 13px;
+        line-height: 1.4;
+        opacity: 0;
+        pointer-events: none;
+        transform: translate(-50%, 6px);
+        transition: opacity .2s var(--ease), transform .2s var(--ease);
+    }
+    #toast.visible { opacity: 1; transform: translate(-50%, 0); }
+
+    /* Until src/main.js is running, nothing here can respond. */
+    body:not([data-qs-ready]) :is(#ui, #nui, #bottom-hud) button {
+        opacity: .45;
+        cursor: progress;
+        pointer-events: none;
+    }
+
     .focus-action { display: none; }
-    @media (min-width: 769px) {
+    @media (min-width: 769px) and (min-height: 481px) {
         .focus-action { display: inline-flex; }
     }
     #focus-exit {
@@ -633,7 +692,7 @@
         border-radius: 8px;
         background: rgba(10,14,13,.78);
         color: var(--text-2);
-        font-size: 9.5px;
+        font-size: 11.5px;
         opacity: 0;
         visibility: hidden;
         pointer-events: none;
@@ -700,7 +759,7 @@
         border-radius: 7px;
         background: rgba(255,255,255,.02);
         color: var(--text-3);
-        font-size: 9px;
+        font-size: 11px;
         font-weight: 500;
         transition: color .18s var(--ease), background .18s var(--ease), border-color .18s var(--ease), transform .18s var(--ease);
     }
@@ -721,7 +780,7 @@
         border-radius: 0;
         background: transparent;
         color: var(--accent);
-        font: 500 8px/1.2 'JetBrains Mono', monospace;
+        font: 500 10px/1.2 'JetBrains Mono', monospace;
         letter-spacing: .11em;
         text-transform: uppercase;
     }
@@ -740,7 +799,7 @@
         max-width: 570px;
         margin: 0;
         color: var(--text-2);
-        font-size: 11.5px;
+        font-size: 13px;
         line-height: 1.55;
     }
     .modal-layout {
@@ -757,7 +816,7 @@
     }
     .guide-card {
         display: grid;
-        grid-template-columns: 92px 1fr;
+        grid-template-columns: 100px 1fr;
         gap: 14px;
         align-items: start;
         padding: 16px 0;
@@ -773,12 +832,12 @@
     .card-title {
         margin: 0;
         color: var(--text);
-        font: 500 9px/1.4 'JetBrains Mono', monospace;
+        font: 500 11px/1.4 'JetBrains Mono', monospace;
         letter-spacing: .02em;
     }
     .card-desc {
         color: var(--text-2);
-        font-size: 10.5px;
+        font-size: 12.5px;
         line-height: 1.5;
     }
     .modal-side {
@@ -787,7 +846,7 @@
     .modal-side-title {
         margin-bottom: 12px;
         color: var(--text-3);
-        font: 500 8px/1.2 'JetBrains Mono', monospace;
+        font: 500 10px/1.2 'JetBrains Mono', monospace;
         letter-spacing: .09em;
         text-transform: uppercase;
     }
@@ -804,7 +863,7 @@
         min-height: 34px;
         border-top: 1px solid var(--line);
         color: var(--text-2);
-        font-size: 9.5px;
+        font-size: 11.5px;
     }
     .shortcut-chip:last-child { border-bottom: 1px solid var(--line); }
     .kbd {
@@ -814,12 +873,12 @@
         border-radius: 0;
         background: transparent;
         color: var(--text);
-        font: 500 8.5px/1 'JetBrains Mono', monospace;
+        font: 500 10.5px/1 'JetBrains Mono', monospace;
     }
     .modal-privacy {
         margin-top: 16px;
         color: var(--text-3);
-        font-size: 9px;
+        font-size: 11px;
         line-height: 1.5;
     }
     .contact-section-title { margin-top: 16px; }
@@ -831,7 +890,7 @@
     }
     .contact-link {
         color: var(--text-2);
-        font-size: 10px;
+        font-size: 12px;
         text-decoration: none;
         width: fit-content;
         border-bottom: 1px solid transparent;
@@ -853,7 +912,7 @@
     }
     .modal-checkbox-lbl {
         color: var(--text-3);
-        font-size: 9.5px;
+        font-size: 11.5px;
         line-height: 1.35;
     }
     .modal-checkbox-lbl:hover { color: var(--text-2); }
@@ -864,7 +923,7 @@
         min-height: 38px;
         padding: 0 14px;
         border-radius: 8px;
-        font-size: 9.5px;
+        font-size: 11.5px;
         font-weight: 600;
         white-space: nowrap;
         box-shadow: none;
@@ -897,13 +956,13 @@
         background: rgba(35,18,18,.96);
         color: #e9c4c4;
         box-shadow: 0 18px 50px rgba(0,0,0,.28);
-        font-size: 10.5px;
+        font-size: 12.5px;
     }
 
 
     .active-topology {
         display: grid;
-        grid-template-columns: 54px minmax(0, 1fr);
+        grid-template-columns: 66px minmax(0, 1fr);
         align-items: baseline;
         gap: 8px;
         margin-top: 12px;
@@ -912,14 +971,14 @@
     }
     .active-topology > span {
         color: var(--text-3);
-        font: 500 7px/1.2 'JetBrains Mono', monospace;
+        font: 500 10px/1.2 'JetBrains Mono', monospace;
         letter-spacing: .08em;
         text-transform: uppercase;
     }
     .active-topology > strong {
         min-width: 0;
         color: var(--text);
-        font-size: 10px;
+        font-size: 12px;
         font-weight: 500;
         line-height: 1.3;
     }
@@ -952,7 +1011,7 @@
     body.focus-mode #intro-card { opacity: 0; visibility: hidden; pointer-events: none; }
     .intro-eyebrow {
         color: var(--accent);
-        font: 500 8.5px/1.2 'JetBrains Mono', monospace;
+        font: 500 10.5px/1.2 'JetBrains Mono', monospace;
         letter-spacing: .12em;
         text-transform: uppercase;
     }
@@ -966,7 +1025,7 @@
     }
     .intro-text {
         color: var(--text-2);
-        font-size: 12px;
+        font-size: 13px;
         line-height: 1.55;
     }
     .intro-actions {
@@ -977,20 +1036,20 @@
         margin-top: 14px;
     }
     .intro-actions .btn-launch,
-    .intro-actions .btn-secondary { min-height: 36px; font-size: 10.5px; }
+    .intro-actions .btn-secondary { min-height: 36px; font-size: 12.5px; }
     .intro-link {
         margin-left: auto;
         padding: 8px 2px;
         border: 0;
         background: none;
         color: var(--text-2);
-        font-size: 10.5px;
+        font-size: 12.5px;
         text-decoration: underline;
         text-decoration-color: var(--line-strong);
         text-underline-offset: 3px;
     }
     .intro-link:hover { color: var(--text); text-decoration-color: currentColor; }
-    .modal-footnote { color: var(--text-3); font-size: 9.5px; }
+    .modal-footnote { color: var(--text-3); font-size: 11.5px; }
     .pointer-coarse { display: none; }
     @media (pointer: coarse) {
         .pointer-fine { display: none; }
@@ -998,42 +1057,45 @@
     }
     .modal-footnote .kbd { margin: 0 2px; }
 
+    /* Below this width the centred status bar reaches the control panel. */
+    @media (max-width: 1320px) {
+        #ui { bottom: 84px; }
+    }
+
     @media (max-width: 980px) {
         #ui { width: 284px; }
         #controls { width: 284px; }
         #nui { width: 224px; }
-        #bottom-hud .hud-item { min-width: 104px; }
+        #bottom-hud .hud-item { min-width: 0; }
     }
 
-    @media (max-width: 768px) {
+    /* Phones, in either orientation. src/main.js uses the same condition
+       (compactLayout) to decide whether the control panel is a drawer. */
+    @media (max-width: 768px), (max-height: 480px) {
         #ui {
             top: max(14px, env(safe-area-inset-top));
+            bottom: calc(max(12px, env(safe-area-inset-bottom)) + 56px);
             left: max(14px, env(safe-area-inset-left));
             width: min(58vw, 270px);
-            max-width: calc(100vw - 166px);
+            max-width: calc(100vw - 184px);
         }
         #info { margin-bottom: 10px; }
-        .info-kicker { margin-bottom: 6px; font-size: 7.5px; }
+        .info-kicker { margin-bottom: 6px; font-size: 10px; letter-spacing: .02em; white-space: nowrap; }
         #info h1 { max-width: 170px; font-size: 20px; line-height: 1; }
-        #info p { margin-top: 4px; font-size: 8.8px; -webkit-line-clamp: 2; }
-        .active-topology { margin-top: 8px; padding-top: 7px; grid-template-columns: 42px 1fr; }
-        .active-topology > span { font-size: 6px; }
-        .active-topology > strong { font-size: 8.2px; }
+        #info p { margin-top: 4px; font-size: 11px; }
+        .active-topology { margin-top: 8px; padding-top: 7px; grid-template-columns: 1fr; gap: 3px; }
+        .active-topology > span { display: none; }
+        .active-topology > strong { font-size: 12px; }
         .info-meta { display: none; }
         .help-badge-btn { display: none; }
         .mobile-toggle-btn { display: inline-flex; align-items: center; justify-content: center; }
         #controls {
-            position: absolute;
-            top: 100%;
-            left: 0;
             width: min(88vw, 306px);
             max-width: none;
-            max-height: calc(100dvh - 205px);
             transform-origin: top left;
             transition: opacity .22s var(--ease), transform .22s var(--ease), visibility .22s;
         }
         #controls.collapsed {
-            max-height: calc(100dvh - 205px);
             padding: 0;
             margin: 0;
             border: 1px solid var(--line);
@@ -1046,8 +1108,8 @@
         #nui {
             top: max(14px, env(safe-area-inset-top));
             right: max(14px, env(safe-area-inset-right));
-            width: 138px;
-            padding: 9px;
+            width: 150px;
+            padding: 10px;
             transition: opacity .2s var(--ease), transform .2s var(--ease), visibility .2s;
         }
         body.controls-open #nui {
@@ -1056,29 +1118,31 @@
             pointer-events: none;
             transform: translateY(-5px);
         }
-        .panel-label { margin-bottom: 4px; font-size: 6.5px; }
-        #nui h3 { font-size: 11px; }
+        .panel-label { margin-bottom: 4px; font-size: 10px; letter-spacing: .06em; }
+        #nui h3 { font-size: 14px; }
         #nui-dot { width: 5px; height: 5px; }
-        #nstatus { min-height: 24px; margin-bottom: 7px; font-size: 7.5px; }
-        .camera-toggle-btn { min-height: 30px; margin-bottom: 7px; padding: 0 7px; font-size: 7.8px; }
+        #nstatus { min-height: 24px; margin-bottom: 8px; font-size: 11px; }
+        .camera-toggle-btn { min-height: 40px; margin-bottom: 8px; padding: 0 6px; font-size: 12px; }
         #cam-wrap { aspect-ratio: 4 / 3; margin-bottom: 6px; border-radius: 6px; }
         .legend { display: none; }
-        .gesture-readout { margin-top: 6px; }
-        #gname { max-width: 70px; overflow: hidden; text-overflow: ellipsis; font-size: 6.7px; }
-        #backend-badge { font-size: 6.2px; }
+        .gesture-readout { display: grid; gap: 2px; margin-top: 6px; }
+        #gname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10.5px; letter-spacing: 0; }
+        #backend-badge { font-size: 10px; }
         .privacy-note { display: none; }
 
         #bottom-hud {
             right: max(12px, env(safe-area-inset-right));
             left: max(12px, env(safe-area-inset-left));
             bottom: max(12px, env(safe-area-inset-bottom));
+            width: auto;
+            max-width: none;
             transform: none;
             grid-template-columns: repeat(3, 1fr) auto;
         }
         .hud-item { min-width: 0; padding: 7px 8px; }
-        .hud-label { font-size: 5.8px; }
-        #hud-mode, #hud-particles, #hud-fps { font-size: 6.8px; }
-        .hud-help-btn { min-width: 48px; padding: 0 7px; font-size: 7px; }
+        .hud-label { font-size: 10px; letter-spacing: .02em; }
+        #hud-mode, #hud-particles, #hud-fps { overflow: hidden; text-overflow: ellipsis; font-size: 10.5px; letter-spacing: -.02em; }
+        .hud-help-btn { min-width: 58px; min-height: 44px; padding: 0 8px; font-size: 12px; }
         .hud-help-btn .keycap-inline { display: none; }
         #focus-btn { display: none !important; }
 
@@ -1092,7 +1156,7 @@
         }
         #intro-card.visible { transform: translateY(0); }
         .intro-title { font-size: 19px; }
-        .intro-text { font-size: 11px; }
+        .intro-text { font-size: 13px; }
         .intro-actions { display: grid; grid-template-columns: 1fr 1fr; }
         .intro-link { grid-column: 1 / -1; margin: 0 auto; }
 
@@ -1104,25 +1168,51 @@
         }
         .modal-header { padding: 22px 64px 18px 18px; }
         .modal-header h2 { font-size: 27px; }
-        .modal-header p { font-size: 10.5px; }
+        .modal-header p { font-size: 13px; }
         .modal-layout { grid-template-columns: 1fr; }
         .modal-grid { padding: 0 18px; border-right: 0; }
-        .guide-card { grid-template-columns: 72px 1fr; gap: 10px; padding: 13px 0; }
-        .card-title { font-size: 8px; }
-        .card-desc { font-size: 9.5px; }
+        .guide-card { grid-template-columns: 80px 1fr; gap: 10px; padding: 13px 0; }
+        .card-title { font-size: 11px; }
+        .card-desc { font-size: 13px; }
         .modal-side { display: none; }
-        .modal-footer { grid-template-columns: 1fr; gap: 12px; padding: 14px 18px 16px; }
+        .modal-footer { position: sticky; bottom: 0; grid-template-columns: 1fr; padding: 12px 18px 14px; background: var(--surface-strong); }
+        .modal-footnote { display: none; }
         .modal-actions { display: grid; grid-template-columns: 1fr 1fr; }
-        .btn-secondary, .btn-launch { width: 100%; padding: 0 10px; font-size: 8.5px; }
+        .btn-secondary, .btn-launch { width: 100%; min-height: 44px; padding: 0 10px; font-size: 12.5px; }
+        .btn-preset { min-height: 42px; }
+        .control-actions button { min-height: 44px; }
+        .mobile-toggle-btn { min-height: 40px; }
+        .swatch { height: 32px; }
+        input[type=range] { height: 28px; background: linear-gradient(to bottom, transparent 13px, rgba(222,235,229,.14) 13px, rgba(222,235,229,.14) 15px, transparent 15px); }
+        input[type=range]::-webkit-slider-thumb { width: 18px; height: 18px; }
+        input[type=range]::-moz-range-thumb { width: 16px; height: 16px; }
+    }
+
+    /* A phone on its side has no room to stack: the drawer opens beside the title and
+       both panels scroll above the status bar. */
+    @media (max-height: 480px) {
+        #controls,
+        #controls.collapsed {
+            position: absolute;
+            top: 0;
+            left: calc(100% + 14px);
+            max-height: calc(100dvh - 82px);
+        }
+        #nui {
+            max-height: calc(100dvh - 82px);
+            overflow-y: auto;
+            scrollbar-width: none;
+        }
+        /* No room for an empty preview: it pushed the microphone button off the panel. */
+        #camera-toggle[aria-pressed="false"] + #cam-wrap { display: none; }
     }
 
     @media (max-width: 420px) {
-        #ui { width: 52vw; max-width: calc(100vw - 148px); }
+        #ui { width: 52vw; max-width: calc(100vw - 176px); }
         #info h1 { font-size: 18px; }
-        #info p { font-size: 8.8px; }
-        #nui { width: 126px; }
+        #nui { width: 144px; }
         .modal-actions { grid-template-columns: 1fr; }
-        .btn-secondary, .btn-launch { min-height: 40px; }
+        .btn-secondary, .btn-launch { min-height: 44px; }
     }
 
     @media (prefers-reduced-motion: reduce) {
@@ -1137,6 +1227,8 @@
         .swatch,
         .btn-secondary,
         .btn-launch,
+        .control-actions button,
+        #toast,
         #intro-card { transition-duration: .01ms !important; }
     }
 

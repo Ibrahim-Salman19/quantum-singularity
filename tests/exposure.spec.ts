@@ -31,7 +31,9 @@ test('the high tier renders a structured field, not a white-out', async ({ page 
   await expect
     .poll(() => page.evaluate(() => (window as any).__qsReady === true), { timeout: 60000 })
     .toBe(true);
-  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 100));
+  // The clock runs on until the pause arrives, so the target has to be further ahead than
+  // a loaded machine takes to answer. 100 ms was not: "Cannot fast-forward to the past".
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 5000));
 
   for (let i = 0; i < SIMULATED_SECONDS * FPS; i++) {
     await page.clock.fastForward(1000 / FPS);

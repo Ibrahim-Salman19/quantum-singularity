@@ -67,4 +67,67 @@ test.describe('Tab hide teardown & restore', () => {
     await expect(page.locator('#camera-toggle')).toHaveText('Enable camera', { timeout: 15000 });
     await expect(page.locator('#backend-badge')).toContainText('camera off');
   });
+
+  // Loading the gesture engine takes seconds. A tab hidden in that time used to end up
+  // with a live camera nobody could see, because only a finished start was torn down.
+  test('REGRESSION: hiding the tab while the camera is starting leaves no live track', async ({ page }) => {
+    test.setTimeout(120000);
+    await recordStreams(page);
+    // Hold the gesture engine back so the tab is certainly hidden mid-start.
+    let release = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    await page.route(/vision_bundle\.mjs|\.task$|vision_wasm/, async (route) => { await held; await route.continue().catch(() => {}); });
+    await page.goto('/', { waitUntil: 'load', timeout: 60000 });
+    await page.waitForFunction(() => window.__qsReady === true, { timeout: 45000 });
+
+    await page.click('#camera-toggle');
+    await setHidden(page, true);
+    release();
+    await expect(page.locator('#camera-toggle')).toHaveText('Enable camera', { timeout: 60000 });
+    await page.waitForTimeout(1500);
+    expect(await liveTracks(page)).toBe(0);
+    await expect(page.locator('#nstatus')).not.toContainText(/unavailable|failed/i);
+  });
+
+  test('REGRESSION: hiding the tab while the microphone prompt is open leaves no live track', async ({ page }) => {
+    test.setTimeout(120000);
+    await recordStreams(page, 800);
+    await page.goto('/', { waitUntil: 'load', timeout: 60000 });
+    await page.waitForFunction(() => window.__qsReady === true, { timeout: 45000 });
+
+    await page.click('#audio-toggle');
+    await setHidden(page, true);
+    await expect.poll(() => page.evaluate(() => (window as any).__streams.length), { timeout: 15000 }).toBe(1);
+    await expect.poll(() => liveTracks(page), { timeout: 5000 }).toBe(0);
+
+    // It was wanted, so it comes back with the tab.
+    await setHidden(page, false);
+    await expect(page.locator('#audio-toggle')).toHaveAttribute('aria-pressed', 'true', { timeout: 30000 });
+    expect(await liveTracks(page)).toBe(1);
+  });
 });
+
+async function setHidden(page, hidden: boolean) {
+  await page.evaluate((value) => {
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => value });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, hidden);
+}
+
+// Keeps every stream the page is given, optionally answering late like a permission prompt.
+async function recordStreams(page, delayMs = 0) {
+  await page.addInitScript((delay) => {
+    (window as any).__streams = [];
+    const original = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getUserMedia = async (constraints) => {
+      await new Promise((resolve) => setTimeout(resolve, delay));
+      const stream = await original(constraints);
+      (window as any).__streams.push(stream);
+      return stream;
+    };
+  }, delayMs);
+}
+
+const liveTracks = (page) => page.evaluate(() => (window as any).__streams
+  .flatMap((stream: MediaStream) => stream.getTracks())
+  .filter((track: MediaStreamTrack) => track.readyState === 'live').length);

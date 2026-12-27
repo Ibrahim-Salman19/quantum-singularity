@@ -1,0 +1,101 @@
+import { test, expect, devices } from '@playwright/test';
+
+async function boot(page) {
+  test.setTimeout(120000);
+  await page.addInitScript(() => {
+    try { localStorage.setItem('qs_guide_dismissed_v4', '1'); } catch (e) {}
+  });
+  await page.goto('/?quality=minimal');
+  await page.waitForFunction(() => (window as any).__qsReady === true, null, { timeout: 45000 });
+}
+
+// Exactly one way to the controls: the panel itself, or the button that opens it.
+async function expectControlsReachable(page, compact: boolean) {
+  await expect(page.locator('#mobile-toggle-btn')).toBeVisible({ visible: compact });
+  await expect(page.locator('#controls')).toBeVisible({ visible: !compact });
+}
+
+// Panels that are on screen together must not cover each other or leave the screen.
+async function overlaps(page) {
+  await page.waitForTimeout(350); // drawer transition
+  return page.evaluate(() => {
+    const boxes = ['#info', '#mobile-toggle-btn', '#controls', '#nui', '#bottom-hud'].map((selector) => {
+      const element = document.querySelector(selector);
+      return { selector, element, rect: element.getBoundingClientRect(), shown: element.checkVisibility({ visibilityProperty: true, opacityProperty: true }) };
+    }).filter((box) => box.shown && box.rect.height > 0);
+    const problems = [];
+    for (const { selector, rect } of boxes) {
+      if (rect.left < -1 || rect.top < -1 || rect.right > innerWidth + 1 || rect.bottom > innerHeight + 1) problems.push(`${selector} leaves the screen`);
+    }
+    for (let i = 0; i < boxes.length; i++) {
+      for (let k = i + 1; k < boxes.length; k++) {
+        if (boxes[i].element.contains(boxes[k].element)) continue;
+        const a = boxes[i].rect, b = boxes[k].rect;
+        if (Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1) {
+          problems.push(`${boxes[i].selector} covers ${boxes[k].selector}`);
+        }
+      }
+    }
+    return problems;
+  });
+}
+
+const smallText = (page) => page.evaluate(() => {
+  const found = new Set<string>();
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  while (walker.nextNode()) {
+    const text = (walker.currentNode as Text).data.trim();
+    const element = walker.currentNode.parentElement;
+    if (!text || element.closest('script, style, noscript, .sr-only') || !element.checkVisibility()) continue;
+    const size = parseFloat(getComputedStyle(element).fontSize);
+    if (size < 10) found.add(`${size}px "${text.slice(0, 30)}"`);
+  }
+  return [...found];
+});
+
+test('desktop: the controls stay reachable and nothing overlaps across the breakpoints', async ({ page }) => {
+  await page.setViewportSize({ width: 700, height: 800 });
+  await boot(page);
+  await expectControlsReachable(page, true);
+  // REGRESSION: a window opened narrow and then widened kept the panel hidden after the
+  // button that opens it was gone.
+  for (const [width, height, compact] of [[1280, 800, false], [1024, 700, false], [800, 900, false], [1280, 460, true], [1600, 900, false], [700, 800, true]] as const) {
+    await page.setViewportSize({ width, height });
+    await expectControlsReachable(page, compact);
+    expect(await overlaps(page), `${width}x${height}`).toEqual([]);
+    expect(await smallText(page), `${width}x${height}`).toEqual([]);
+  }
+  await page.setViewportSize({ width: 1024, height: 700 });
+  await page.keyboard.press('p');
+  await expect(page.locator('#hud-mode')).toContainText('draw calls', { timeout: 10000 });
+  expect(await overlaps(page), 'with performance stats').toEqual([]);
+  // The longer readout must not run into the next cell either.
+  const [mode, next] = await page.evaluate(() => {
+    const range = document.createRange();
+    range.selectNodeContents(document.getElementById('hud-mode'));
+    return [range.getBoundingClientRect().right, document.getElementById('hud-particles').getBoundingClientRect().left];
+  });
+  expect(mode).toBeLessThanOrEqual(next);
+});
+
+for (const [name, compact] of [['iPad Pro 11', false], ['iPhone 14', true], ['iPhone 14 landscape', true], ['iPhone SE', true]] as const) {
+  test.describe(name, () => {
+    const { defaultBrowserType, ...device } = devices[name];
+    test.use(device);
+    // REGRESSION: tablets have a coarse pointer but the full layout, and got neither the
+    // panel nor the button.
+    test('the controls are reachable, legible and clear of other panels', async ({ page }) => {
+      await boot(page);
+      await expectControlsReachable(page, compact);
+      expect(await overlaps(page)).toEqual([]);
+      expect(await smallText(page)).toEqual([]);
+      if (!compact) return;
+      await page.locator('#mobile-toggle-btn').tap();
+      await expect(page.locator('#controls')).toBeVisible();
+      expect(await overlaps(page), 'drawer open').toEqual([]);
+      await expect(page.locator('#pause-btn')).toBeInViewport();
+      await page.locator('#mobile-toggle-btn').tap();
+      await expect(page.locator('#controls')).toBeHidden();
+    });
+  });
+}

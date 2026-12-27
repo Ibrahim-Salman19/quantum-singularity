@@ -8,6 +8,7 @@
  */
 import { clamp, clamp01, lerp, smooth01, easeOutExpo, approach, OneEuroFilter, createLcg } from './core/math.js';
 import { computeQualityProfile, parseQualityOverride, pointSizeCompensation } from './core/device-profile.js';
+import { createQualityGovernor } from './core/quality-governor.js';
 import { GESTURE_LABELS, geometryGestureScores, mediaPipeGestureScores, fuseGestureScores } from './gesture/classifier.js';
 import { createGestureStateMachine, GESTURE_THRESHOLDS } from './gesture/state-machine.js';
 import { computeAudioBandBins, computeAudioBands, detectAudioOnset } from './audio/dsp.js';
@@ -35,7 +36,7 @@ try {
     ({ OutputPass } = modules[6]);
 } catch (error) {
     const banner = document.getElementById('fatal-banner');
-    banner.textContent = 'Core 3D dependencies could not be loaded. Check your connection or self-host the pinned dependencies for production.';
+    banner.textContent = 'The 3D engine could not be loaded. Check your connection and reload the page.';
     banner.classList.add('visible');
     throw error;
 }
@@ -112,8 +113,19 @@ const TARGET_FPS = qualityProfile.targetFps;
 const INFERENCE_FPS_CAP = qualityProfile.inferenceFpsCap;
 const baselineInferenceFPS = qualityProfile.baselineInferenceFps;
 
+const MIN_RENDER_SCALE = ultraLowTier ? 0.48 : 0.58;
+const governor = createQualityGovernor({
+    scale: qualityProfile.initialRenderScale,
+    minScale: MIN_RENDER_SCALE,
+    targetFps: TARGET_FPS,
+    tolerance: isMobile ? 7 : 8,
+    windowMs: ultraLowTier ? 1800 : 2500,
+    downCooldownMs: ultraLowTier ? 2200 : 3200,
+    upCooldownMs: ultraLowTier ? 4200 : 5200
+});
+
 let currentInferenceFPS = baselineInferenceFPS;
-let adaptiveScale = qualityProfile.initialRenderScale;
+let adaptiveScale = governor.scale;
 
 const effectiveDPR = () => clamp((window.devicePixelRatio || 1) * adaptiveScale, ultraLowTier ? 0.65 : 0.7, DPR_CAP);
 
@@ -143,12 +155,14 @@ document.getElementById('eng-stat-particles').textContent = `${Math.round(N / 10
 const controlsPanel  = document.getElementById('controls');
 const mobileToggleBtn = document.getElementById('mobile-toggle-btn');
 
-if (!isMobile) {
-    controlsPanel.classList.remove('collapsed');
-}
+// The compact layout, where the panel is a drawer behind a button. This has to be the
+// condition styles.css uses to show that button, not a guess at the device: tablets
+// have a coarse pointer but the full layout, so testing for touch hid the panel and
+// the button that opens it at the same time.
+const compactLayout = matchMedia('(max-width: 768px), (max-height: 480px)');
 
 function controlsOpenOnMobile() {
-    return isMobile && !controlsPanel.classList.contains('collapsed');
+    return compactLayout.matches && !controlsPanel.classList.contains('collapsed');
 }
 
 function setMobileControls(open) {
@@ -158,6 +172,13 @@ function setMobileControls(open) {
     mobileToggleBtn.textContent = open ? 'Close controls' : 'Controls';
     mobileToggleBtn.setAttribute('aria-expanded', String(open));
 }
+
+function syncControlsToLayout() {
+    setMobileControls(false);
+    if (!compactLayout.matches) controlsPanel.classList.remove('collapsed');
+}
+syncControlsToLayout();
+compactLayout.addEventListener?.('change', syncControlsToLayout);
 
 function closeMobileControls() {
     setMobileControls(false);
@@ -597,8 +618,11 @@ scene.add(stars);
 // ═══════════════════════════════════════════
 // 4. SLIDER CONTROLS
 // ═══════════════════════════════════════════
+// The field is the content, so it still moves under prefers-reduced-motion, but it
+// starts at the slowest speed instead of the default one.
+const INITIAL_SPEED = reducedMotionQuery.matches ? 0.2 : 0.55;
 const uiV = {
-    shape:0, scale:18, gravity:1.15, jetPower:0.85, chaos:0.18, speed:0.55,
+    shape:0, scale:18, gravity:1.15, jetPower:0.85, chaos:0.18, speed:INITIAL_SPEED,
     palette:0, psize:2.25, bloom:INITIAL_BLOOM
 };
 const DEFAULTS = { ...uiV };
@@ -636,21 +660,26 @@ function setSlider(id, val) {
     if (id === 'shape') syncPresetBtns(v);
 }
 
-function resetSliders() {
-    shapeTween = null;
+function showPalette(palette) {
     paletteTween = null;
-    Object.entries(DEFAULTS).forEach(([k,v]) => {
-        if (k !== 'palette') setSlider(k, v);
-    });
-    uiV.palette = DEFAULTS.palette;
-    partMat.uniforms.uPalette.value = DEFAULTS.palette;
-    partMat.uniforms.uPaletteNext.value = DEFAULTS.palette;
+    uiV.palette = palette;
+    partMat.uniforms.uPalette.value = palette;
+    partMat.uniforms.uPaletteNext.value = palette;
     partMat.uniforms.uPaletteMix.value = 0;
     document.querySelectorAll('.swatch').forEach(sw => {
-        const active = +sw.dataset.pal === DEFAULTS.palette;
+        const active = +sw.dataset.pal === palette;
         sw.classList.toggle('active', active);
         sw.setAttribute('aria-pressed', String(active));
     });
+}
+
+function resetSliders() {
+    shapeTween = null;
+    targetCameraRadius = DEFAULT_CAMERA_RADIUS;
+    Object.entries(DEFAULTS).forEach(([k,v]) => {
+        if (k !== 'palette') setSlider(k, v);
+    });
+    showPalette(DEFAULTS.palette);
 }
 
 function syncPresetBtns(val) {
@@ -667,32 +696,25 @@ mkSlider('cg-scale',   'scale',    'Event Horizon',   15,  60,   18  );
 mkSlider('cg-gravity', 'gravity',  'Spacetime Warp',  0.5, 5,    1.15);
 mkSlider('cg-jetpower','jetPower', 'Jet Energy',      0,   3,    0.85);
 mkSlider('cg-chaos',   'chaos',    'Curl Chaos',      0,   2,    0.18);
-mkSlider('cg-speed',   'speed',    'Time Warp',       0.2, 2.0,  0.55);
+mkSlider('cg-speed',   'speed',    'Time Warp',       0.2, 2.0,  INITIAL_SPEED);
 mkSlider('cg-psize',   'psize',    'Particle Scale',  0.4, 2.8,  2.25);
 mkSlider('cg-bloom',   'bloom',    'Bloom Intensity', 0.0, 2.5,  INITIAL_BLOOM);
 
-// ── URL hash state: read once at startup ───────────────────────────────────────
-// Parsing and validation live in src/state/share-link.js. history.replaceState is
-// not called here; the hash is only written on demand by the C key, so the
-// animate loop stays free of DOM mutations.
-(function applyHashState() {
+// ── URL hash state ─────────────────────────────────────────────────────────────
+// Parsing and validation live in src/state/share-link.js. The address bar is not
+// updated as controls move; the hash is only written on demand (copyShareLink).
+function applyShareHash() {
     const { sliders, palette, topology } = parseShareHash(location.hash);
     for (const [id, value] of Object.entries(sliders)) setSlider(id, value); // setSlider clamps to [min,max]
-    if (palette !== undefined) {
-        uiV.palette = palette;
-        partMat.uniforms.uPalette.value = palette;
-        partMat.uniforms.uPaletteNext.value = palette;
-        partMat.uniforms.uPaletteMix.value = 0;
-        document.querySelectorAll('.swatch').forEach(sw => {
-            const active = +sw.dataset.pal === palette;
-            sw.classList.toggle('active', active);
-            sw.setAttribute('aria-pressed', String(active));
-        });
-    }
+    if (palette !== undefined) showPalette(palette);
     // Topology last, deferred: morphShapeTo() is a function declaration further
-    // down, but it reads state (shapeTween, SHAPE_INFO) initialised after this IIFE.
+    // down, but it reads state (shapeTween, SHAPE_INFO) initialised after this call.
     if (topology !== undefined) queueMicrotask(() => morphShapeTo(topology));
-})();
+}
+applyShareHash();
+// Opening a shared link in a tab that already shows the site only changes the hash,
+// which does not reload the page.
+window.addEventListener('hashchange', applyShareHash);
 
 function morphShapeTo(target) {
     target = clamp(target, 0, 5);
@@ -858,7 +880,7 @@ renderer.domElement.addEventListener('pointerup', (e) => {
     if (e.pointerType !== 'mouse') releasePointer();
 }, { passive: true });
 renderer.domElement.addEventListener('dblclick', () => {
-    targetCameraRadius = 140;
+    targetCameraRadius = DEFAULT_CAMERA_RADIUS;
     orbit.target.set(0, 0, 0);
 });
 
@@ -906,7 +928,10 @@ const attractorTarget = new THREE.Vector3();
 const handNDC       = new THREE.Vector2();
 let handInfl = 0.0;
 let wantAutoRotate = !reducedMotionQuery.matches;
-let targetCameraRadius = 140;
+const DEFAULT_CAMERA_RADIUS = 140;
+let targetCameraRadius = DEFAULT_CAMERA_RADIUS;
+// Camera distance at the end of the last rendered frame.
+let settledRadius = camera.position.distanceTo(orbit.target);
 let isZoomingActive = false;
 
 const vidEl        = document.getElementById('webcam');
@@ -1190,15 +1215,6 @@ async function loadMainMediaPipeModule() {
     throw lastError || new Error('MediaPipe module unavailable');
 }
 
-async function resolveMainVisionFileset(FilesetResolver) {
-    let lastError = null;
-    for (const root of MP_WASM_ROOTS) {
-        try { return await withNetworkTimeout(FilesetResolver.forVisionTasks(root), 'MediaPipe WASM runtime', 12000); }
-        catch (error) { lastError = error; }
-    }
-    throw lastError || new Error('MediaPipe WASM runtime unavailable');
-}
-
 // The .task model ships as a TFLite flatbuffer (4-byte size prefix + "TFL3" at
 // offset 4) OR, for the newer model zoo bundles, as a nested ZIP archive (outer
 // bundle -> inner .task files -> .tflite members) that the MediaPipe WASM runtime
@@ -1275,38 +1291,66 @@ async function fetchCachedModelBytes() {
 
 async function initializeMainThreadBackend() {
     const { GestureRecognizer, FilesetResolver } = await loadMainMediaPipeModule();
-    const vision = await resolveMainVisionFileset(FilesetResolver);
     const model = await fetchCachedModelBytes();
-    const common = {
-        runningMode: 'VIDEO', numHands: 1,
-        minHandDetectionConfidence: 0.50,
-        minHandPresenceConfidence: 0.50,
-        minTrackingConfidence: 0.50,
-        cannedGesturesClassifierOptions: { maxResults: -1, scoreThreshold: 0 }
-    };
-    // MediaPipe may take ownership of (and detach) the buffer it is handed, so each
-    // delegate attempt gets its own copy. Reusing one array meant the CPU fallback
-    // could receive a detached buffer and fail on exactly the machines that need it.
-    // A software renderer skips the GPU delegate (see visionDelegates).
+    setNeuralStatus('Loading gesture engine', 'var(--warning)');
     let lastError = null;
-    for (const delegate of qualityProfile.visionDelegates) {
+    // forVisionTasks() only builds file names; MediaPipe downloads the WASM runtime
+    // later, inside createFromOptions(). Each mirror therefore has to be tried through
+    // that call. Falling back on forVisionTasks() alone never reached the second one.
+    for (const root of MP_WASM_ROOTS) {
         try {
-            mainRecognizer = await GestureRecognizer.createFromOptions(vision, {
-                ...common, baseOptions: { modelAssetBuffer: model.slice(), delegate }
-            });
-            setBackendBadge(`on-device · ${delegate}`);
+            const vision = await FilesetResolver.forVisionTasks(root);
+            await probeWasmRoot(vision.wasmLoaderPath);
+            mainRecognizer = await createRecognizer(GestureRecognizer, vision, model);
             break;
         } catch (error) {
             lastError = error;
-            console.warn(`[NeuralLink] ${delegate} delegate unavailable`, error);
-            try { mainRecognizer?.close?.(); } catch (_) {}
-            mainRecognizer = null;
+            console.warn(`[NeuralLink] gesture engine unavailable from ${new URL(root).host}`, error);
         }
     }
     if (!mainRecognizer) throw lastError;
     neuralBackend = 'main';
     mainInferenceErrors = 0;
     currentInferenceFPS = Math.min(baselineInferenceFPS, isMobile ? 12 : 15);
+}
+
+// createFromOptions() has no timeout, so a host that hangs would hold the camera in
+// "starting" for good. The loader script is small and is then reused from the HTTP cache.
+async function probeWasmRoot(loaderUrl) {
+    const controller = new AbortController();
+    try {
+        await withNetworkTimeout(fetch(loaderUrl, { mode: 'cors', signal: controller.signal }).then((response) => {
+            if (!response.ok) throw new Error(`MediaPipe WASM runtime: HTTP ${response.status}`);
+            return response.arrayBuffer();
+        }), 'MediaPipe WASM runtime', 12000);
+    } finally { controller.abort(); }
+}
+
+// MediaPipe may take ownership of (and detach) the buffer it is handed, so each
+// delegate attempt gets its own copy. Reusing one array meant the CPU fallback
+// could receive a detached buffer and fail on exactly the machines that need it.
+// A software renderer skips the GPU delegate (see visionDelegates).
+async function createRecognizer(GestureRecognizer, vision, model) {
+    let lastError = null;
+    for (const delegate of qualityProfile.visionDelegates) {
+        try {
+            const recognizer = await GestureRecognizer.createFromOptions(vision, {
+                runningMode: 'VIDEO', numHands: 1,
+                minHandDetectionConfidence: 0.50,
+                minHandPresenceConfidence: 0.50,
+                minTrackingConfidence: 0.50,
+                cannedGesturesClassifierOptions: { maxResults: -1, scoreThreshold: 0 },
+                baseOptions: { modelAssetBuffer: model.slice(), delegate }
+            });
+            setBackendBadge(`on-device · ${delegate}`);
+            return recognizer;
+        } catch (error) {
+            // A script that fails to load rejects with a bare Event.
+            lastError = error instanceof Error ? error : new Error('MediaPipe WASM runtime could not be loaded');
+            console.warn(`[NeuralLink] ${delegate} delegate unavailable`, lastError);
+        }
+    }
+    throw lastError;
 }
 
 async function initializeGestureBackend() {
@@ -1481,6 +1525,9 @@ async function enableNeuralLink() {
         setNeuralStatus('Hand tracking active', 'var(--accent)');
         scheduleVideoInference();
     } catch (error) {
+        // Stopped on purpose while starting (tab hidden, camera unplugged): whoever
+        // stopped it has already set the status, and the abort is not a failure.
+        if (session !== neuralSession) return;
         console.warn('[NeuralLink]', error);
         const name = error?.name || '';
         let message = 'Camera or gesture engine unavailable. Mouse and touch ready.';
@@ -1497,6 +1544,7 @@ async function enableNeuralLink() {
         neuralBusy = false;
         cameraBtn.disabled = false;
         if (neuralState !== 'on') cameraBtn.textContent = 'Enable camera';
+        resumeSuspendedInputs();
     }
 }
 
@@ -1712,6 +1760,7 @@ async function enableAudioReactivity() {
         audioBusy = false;
         audioBtn.disabled = false;
         if (audioState !== 'on') audioBtn.textContent = 'Enable microphone';
+        resumeSuspendedInputs();
     }
 }
 
@@ -1779,7 +1828,7 @@ function setFocusMode(next) {
     document.body.classList.toggle('focus-mode', focusMode);
     focusBtn?.setAttribute('aria-pressed', String(focusMode));
     focusExitBtn?.setAttribute('aria-pressed', String(focusMode));
-    if (focusMode && isGuideOpen) closeGuide();
+    if (focusMode) { closeGuide(); closeEng(); }
     if (!hadFocusInChrome) return;
     if (focusMode) focusExitBtn?.focus();
     else focusBtn?.focus();
@@ -1789,6 +1838,17 @@ focusExitBtn?.addEventListener('click', () => setFocusMode(false));
 
 let userPaused = false;
 let contextPaused = false;
+const pauseBtn = document.getElementById('pause-btn');
+
+// While paused, keep drawing for a moment after each interaction (see animate()).
+const PAUSED_AWAKE_MS = 1000;
+let pausedAwakeUntil = 0;
+function wakeWhilePaused() {
+    if (userPaused) pausedAwakeUntil = performance.now() + PAUSED_AWAKE_MS;
+}
+for (const type of ['input', 'click', 'keydown', 'pointerdown', 'pointermove', 'wheel']) {
+    document.addEventListener(type, wakeWhilePaused, { capture: true, passive: true });
+}
 
 function setPaused(next) {
     const value = Boolean(next);
@@ -1796,7 +1856,72 @@ function setPaused(next) {
     userPaused = value;
     resetPerformanceClocks();
     fpsEl.textContent = userPaused ? 'FPS: PAUSED' : 'FPS: --';
+    lastFpsShown = -1;
+    pauseBtn.textContent = userPaused ? 'Resume' : 'Pause';
     document.body.classList.toggle('is-paused', userPaused);
+}
+
+pauseBtn.addEventListener('click', () => setPaused(!userPaused));
+document.getElementById('share-btn').addEventListener('click', () => void copyShareLink());
+document.getElementById('snapshot-btn').addEventListener('click', saveSnapshot);
+document.getElementById('reset-btn').addEventListener('click', resetSliders);
+
+// Short confirmations. Shown outside the panels so they also appear in focus mode.
+const toastEl = document.getElementById('toast');
+let toastTimer = null;
+function showToast(text) {
+    clearTimeout(toastTimer);
+    toastEl.textContent = text;
+    toastEl.classList.add('visible');
+    toastTimer = setTimeout(() => {
+        toastEl.classList.remove('visible');
+        // Cleared so that repeating the same message is announced again.
+        toastTimer = setTimeout(() => { toastEl.textContent = ''; }, 300);
+    }, 2600);
+}
+
+async function copyShareLink() {
+    const hash = `#${serializeShareState(uiV)}`;
+    try {
+        await navigator.clipboard.writeText(`${location.origin}${location.pathname}${hash}`);
+        showToast('Link copied');
+    } catch (_) {
+        // No clipboard access (permission denied, an in-app browser). Leave the link
+        // somewhere it can still be copied from. replaceState fires no hashchange.
+        history.replaceState(null, '', hash);
+        showToast('Copying is blocked here. The link is in the address bar.');
+    }
+}
+
+// Saves what is on screen, at up to twice its size. This renders through the live
+// composer: the old version built a second WebGL context per picture, which skipped
+// bloom and drew points at half size, and because browsers evict the oldest of 16
+// contexts, the 16th picture destroyed the field itself.
+const SNAPSHOT_MAX_PIXELS = 3840 * 2160;
+function saveSnapshot() {
+    if (graphicsDisposed || contextPaused) return;
+    const w = Math.max(1, innerWidth), h = Math.max(1, innerHeight);
+    setRenderRatio(Math.min(
+        Math.max(effectiveDPR(), 2),
+        Math.sqrt(SNAPSHOT_MAX_PIXELS / (w * h)),
+        renderer.capabilities.maxTextureSize / Math.max(w, h)
+    ));
+    composer.render(0);
+    // toBlob() copies the pixels before it returns, and the drawing buffer is intact
+    // until this task ends, so preserveDrawingBuffer is not needed.
+    renderer.domElement.toBlob((blob) => {
+        if (!blob) { showToast('The image could not be saved'); return; }
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(blob);
+        link.download = `quantum-singularity-${Date.now()}.png`;
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href), 5000);
+        showToast('Image saved');
+    }, 'image/png');
+    setRenderRatio(effectiveDPR());
+    composer.render(0);
+    // The pause this caused says nothing about the device's frame rate.
+    resetPerformanceClocks();
 }
 
 window.addEventListener('keydown', (e) => {
@@ -1807,8 +1932,10 @@ window.addEventListener('keydown', (e) => {
     if (e.repeat) return;
 
     const target = e.target;
+    // Sliders are inputs but take no text, and they keep focus after a drag: counting
+    // them as text entry switched every shortcut off as soon as one had been touched.
     const isTextEntry = target instanceof HTMLElement && (
-        target.matches('input:not([type=button]):not([type=checkbox]), select, textarea, [contenteditable="true"]')
+        target.matches('input:not([type=button]):not([type=checkbox]):not([type=range]), select, textarea, [contenteditable="true"]')
     );
     if (isTextEntry && e.key !== 'Escape') return;
 
@@ -1832,68 +1959,8 @@ window.addEventListener('keydown', (e) => {
         case '4':      morphShapeTo(3); e.preventDefault(); break;
         case '5':      morphShapeTo(4); e.preventDefault(); break;
         case '6':      morphShapeTo(5); e.preventDefault(); break;
-        case 'c': {
-            // Serialize current simulation state to a shareable URL hash and copy
-            // it to the clipboard. history.replaceState is intentionally NOT called
-            // here: driving it at 60Hz would create per-frame layout thrash.
-            const url = `${location.origin}${location.pathname}#${serializeShareState(uiV)}`;
-            navigator.clipboard?.writeText(url).catch(() => {});
-            // Brief confirmation flash in the HUD mode display.
-            if (hudFlashTimer) clearTimeout(hudFlashTimer);
-            hudMode.textContent = 'Link copied!';
-            hudFlashTimer = setTimeout(() => {
-                hudFlashTimer = null;
-                if (!statsMode) hudMode.textContent = hudModeLabel();
-            }, 1800);
-            e.preventDefault();
-            break;
-        }
-        case 's': {
-            // Off-screen 2× snapshot. Shares the live scene object (read-only
-            // during a single render call on the same thread) but uses its own
-            // renderer with preserveDrawingBuffer:true so the main renderer stays
-            // optimised (false). The main animate loop is driven by
-            // setAnimationLoop, which is a rAF-aligned callback; a snapshot render
-            // call in a keydown handler fires between frames and cannot race it.
-            if (graphicsDisposed) { e.preventDefault(); break; }
-            (() => {
-                let snapRenderer;
-                try {
-                    const w = Math.max(1, innerWidth * 2);
-                    const h = Math.max(1, innerHeight * 2);
-                    snapRenderer = new THREE.WebGLRenderer({
-                        antialias: true, alpha: false,
-                        powerPreference: 'high-performance',
-                        preserveDrawingBuffer: true
-                    });
-                    snapRenderer.setSize(w, h, false);
-                    snapRenderer.setPixelRatio(1);
-                    snapRenderer.outputColorSpace = THREE.SRGBColorSpace;
-                    snapRenderer.toneMapping = THREE.ACESFilmicToneMapping;
-                    snapRenderer.toneMappingExposure = 0.92;
-                    const snapCam = camera.clone();
-                    snapCam.aspect = w / h;
-                    snapCam.updateProjectionMatrix();
-                    snapRenderer.render(scene, snapCam);
-                    snapRenderer.domElement.toBlob(blob => {
-                        if (!blob) return;
-                        const a = document.createElement('a');
-                        a.href = URL.createObjectURL(blob);
-                        a.download = `quantum-singularity-${Date.now()}.png`;
-                        a.click();
-                        setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-                    }, 'image/png');
-                } catch (err) {
-                    console.warn('[Snapshot]', err);
-                } finally {
-                    // Dispose immediately: preserveDrawingBuffer ties up extra
-                    // GPU memory and we only needed one frame from this renderer.
-                    try { snapRenderer?.dispose(); } catch (_) {}
-                }
-            })();
-            e.preventDefault();
-            break;
-        }
+        case 'c':      void copyShareLink(); e.preventDefault(); break;
+        case 's':      saveSnapshot(); e.preventDefault(); break;
         case ' ':      setPaused(!userPaused); e.preventDefault(); break;
         case 'escape':
             if (isGuideOpen) closeGuide();
@@ -1911,7 +1978,6 @@ window.addEventListener('keydown', (e) => {
 const fpsEl        = document.getElementById('hud-fps');
 const hudMode      = document.getElementById('hud-mode');
 const hudParticles = document.getElementById('hud-particles');
-let hudFlashTimer  = null;
 
 // Wraps EXT_disjoint_timer_query_webgl2 (real GPU time, not the CPU-side
 // renderer.info counters) behind a small pipelined query pool so reading a result
@@ -1969,7 +2035,7 @@ class GPUTimer {
         this.lastMs = null;
     }
 }
-const gpuTimer = new GPUTimer(gl);
+let gpuTimer = new GPUTimer(gl);
 // EffectComposer issues one renderer.render() call per pass, and each of those
 // auto-resets renderer.info by default -- so reading info.render.calls right after
 // composer.render() would only reflect the *last* pass, not the frame total.
@@ -1995,8 +2061,7 @@ function setStatsMode(next) {
 statsBtn?.addEventListener('click', () => setStatsMode(!statsMode));
 
 let fcnt = 0, lastFt = performance.now(), lastFrameNow = performance.now();
-let simTime = 0, qualityWindowFrames = 0, qualityWindowStart = performance.now();
-let qualityCooldownUntil = 0;
+let simTime = 0;
 let lastFpsShown = -1, lastFpsBucket = '';
 
 // Shader time is wrapped so trigonometric arguments stay in a range where float32
@@ -2008,55 +2073,27 @@ function resetPerformanceClocks() {
     const now = performance.now();
     lastFrameNow = now;
     lastFt = now;
-    qualityWindowStart = now;
     fcnt = 0;
-    qualityWindowFrames = 0;
+    governor.resetWindow(now);
 }
 
-// Measured display cadence. Adaptive quality used to compare against a hardcoded
-// 60Hz assumption, so on a 50Hz panel or a throttled tab the "increase quality"
-// branch was unreachable while the "decrease" branch fired constantly -- quality
-// decayed monotonically to the floor on perfectly healthy hardware.
-let observedRefreshHz = 60;
-let refreshSamples = 0;
-function observeRefreshRate(dt) {
-    if (dt <= 0.002 || dt > 0.05) return;
-    const hz = 1 / dt;
-    // Track the fastest sustained cadence seen; slow frames are the thing we are
-    // trying to detect, so they must not drag the reference down.
-    if (refreshSamples < 240) {
-        observedRefreshHz = Math.max(observedRefreshHz, hz);
-        refreshSamples++;
-    }
-}
-function fpsTargets() {
-    const ceiling = Math.min(observedRefreshHz, 144);
-    // Aim just under the panel's cadence, and treat "within ~12%" as healthy.
-    const high = ceiling * 0.94;
-    const low = Math.min(TARGET_FPS - (isMobile ? 7 : 8), ceiling * 0.80);
-    return { low, high };
-}
-
-function applyRenderScale(nextScale, force = false) {
-    const minScale = ultraLowTier ? 0.48 : 0.58;
-    const next = clamp(nextScale, minScale, 1.0);
-    // Compare against the clamped value, and treat "already at the requested
-    // boundary" as applied. The old dead-zone check compared post-clamp deltas
-    // against a 0.03 threshold, which made the 1.0 ceiling and 0.58 floor
-    // unreachable from 0.98/0.60 while still arming a multi-second cooldown.
-    if (!force && next === adaptiveScale) return false;
-    if (!force && Math.abs(next - adaptiveScale) < 0.03 && next !== 1.0 && next !== minScale) return false;
-    adaptiveScale = next;
-    const dpr = effectiveDPR();
+// Resolution of the whole chain. The shaders size points in device pixels, so their
+// uniforms move with it.
+function setRenderRatio(dpr) {
+    const w = Math.max(1, innerWidth), h = Math.max(1, innerHeight);
     renderer.setPixelRatio(dpr);
-    renderer.setSize(innerWidth, innerHeight, false);
-    // composer.setPixelRatio() internally calls setSize(); calling both reallocated
-    // every composer and bloom-mip render target twice per quality step, and the
-    // resulting hitch depressed the next FPS sample into another step down.
+    renderer.setSize(w, h, false);
     composer.setPixelRatio(dpr);
+    composer.setSize(w, h);
     partMat.uniforms.uPixel.value = dpr;
-    partMat.uniforms.uViewportHeight.value = Math.max(1, innerHeight * dpr);
+    partMat.uniforms.uViewportHeight.value = h * dpr;
+}
 
+function applyRenderScale(scale) {
+    adaptiveScale = scale;
+    setRenderRatio(effectiveDPR());
+
+    const minScale = MIN_RENDER_SCALE;
     const detail = clamp((adaptiveScale - minScale) / (1.0 - minScale), 0, 1);
     const particleRatio = lerp(isMobile ? (ultraLowTier ? 0.45 : 0.58) : (ultraLowTier ? 0.48 : 0.62), 1.0, detail);
     const starRatio = lerp(ultraLowTier ? 0.38 : 0.52, 1.0, detail);
@@ -2071,9 +2108,8 @@ function applyRenderScale(nextScale, force = false) {
     // Scale the post-processing cost with quality, not just the resolution.
     updateCinematicQuality(detail);
 
-    if (!statsMode && !hudFlashTimer) hudMode.textContent = hudModeLabel();
+    if (!statsMode) hudMode.textContent = hudModeLabel();
     hudParticles.textContent = `${Math.round(activeParticles / 1000)}K PTS`;
-    return true;
 }
 
 // Recomputed only when quality or the motion preference changes, rather than being
@@ -2084,51 +2120,33 @@ function updateCinematicQuality(detail) {
     cinPass.uniforms.uGrain.value = reduced ? 0.003 : lerp(0.005, 0.016, detail);
 }
 
-function adaptiveQualityHint(reason) {
-    if (adaptiveQualityLocked || performance.now() < qualityCooldownUntil) return;
-    if (reason === 'inference-slow' && adaptiveScale > 0.62) {
-        if (applyRenderScale(adaptiveScale - 0.055)) {
-            qualityCooldownUntil = performance.now() + 2500;
-        }
-    }
+// When to step is decided in src/core/quality-governor.js. A tier pinned with
+// ?quality= is honoured exactly: no automatic stepping.
+function applyGovernor(scale) {
+    if (scale !== null) applyRenderScale(scale);
 }
 
-function evaluateAdaptiveQuality(now) {
-    // A tier pinned with ?quality= is honoured exactly: no automatic stepping.
-    if (adaptiveQualityLocked) return;
-    const elapsed = now - qualityWindowStart;
-    if (elapsed < (ultraLowTier ? 1800 : 2500)) return;
-    const avgFps = qualityWindowFrames * 1000 / Math.max(1, elapsed);
-    if (now >= qualityCooldownUntil) {
-        const { low, high } = fpsTargets();
-        const minScale = ultraLowTier ? 0.48 : 0.58;
-        if (avgFps < low && adaptiveScale > minScale) {
-            // Only arm the cooldown if the step was actually applied; otherwise a
-            // no-op re-ran every few seconds forever.
-            if (applyRenderScale(adaptiveScale - (avgFps < low - 10 ? 0.12 : 0.075))) {
-                qualityCooldownUntil = now + (ultraLowTier ? 2200 : 3200);
-            }
-        } else if (avgFps > high && adaptiveScale < 1.0) {
-            if (applyRenderScale(adaptiveScale + 0.035)) {
-                qualityCooldownUntil = now + (ultraLowTier ? 4200 : 5200);
-            }
-        }
-    }
-    qualityWindowFrames = 0;
-    qualityWindowStart = now;
+function adaptiveQualityHint(reason) {
+    if (adaptiveQualityLocked || reason !== 'inference-slow') return;
+    applyGovernor(governor.stepDown(0.055, 0.62, performance.now(), 2500));
 }
 
 function animate(now = performance.now()) {
-    const dt = Math.min(Math.max((now - lastFrameNow) / 1000, 0), 0.05);
+    const elapsedMs = now - lastFrameNow;
+    const dt = Math.min(Math.max(elapsedMs / 1000, 0), 0.05);
     lastFrameNow = now;
-    if (userPaused || contextPaused || document.hidden) return;
-    observeRefreshRate(dt);
-    simTime += dt;
-    if (simTime > SIM_TIME_WRAP) simTime -= SIM_TIME_WRAP;
-
-    fcnt++;
-    qualityWindowFrames++;
-    if (now - lastFt >= 600) {
+    if (contextPaused || document.hidden) return;
+    // Paused means the field's clock stops. Frames are still drawn while the visitor
+    // is doing something, so a frozen field can be turned, zoomed and recoloured.
+    if (userPaused && now > pausedAwakeUntil) return;
+    if (!userPaused) {
+        simTime += dt;
+        if (simTime > SIM_TIME_WRAP) simTime -= SIM_TIME_WRAP;
+        governor.frame(elapsedMs);
+        if (!adaptiveQualityLocked) applyGovernor(governor.evaluate(now));
+        fcnt++;
+    }
+    if (!userPaused && now - lastFt >= 600) {
         const fps = Math.round(fcnt * 1000 / (now - lastFt));
         if (fps !== lastFpsShown) {
             lastFpsShown = fps;
@@ -2151,9 +2169,8 @@ function animate(now = performance.now()) {
         fcnt = 0;
         lastFt = now;
     }
-    evaluateAdaptiveQuality(now);
 
-    orbit.autoRotate = wantAutoRotate && !reducedMotionQuery.matches;
+    orbit.autoRotate = wantAutoRotate && !userPaused && !reducedMotionQuery.matches;
 
     // Pointer/hand attractor. Cross-fade the influence AND the world position so the
     // attractor no longer teleports between the hand target and the mouse target the
@@ -2203,12 +2220,15 @@ function animate(now = performance.now()) {
     u.uAudioBass.value   = audioBassSmooth;
     u.uAudioTreble.value = audioTrebleSmooth;
     u.uAudioMid.value    = audioMidSmooth;
-    u.uAudioPulse.value  = audioPulse;
+    // The beat flash is the one effect that can strobe, so it is dropped entirely for
+    // visitors who ask for less motion. For everyone else its rate is limited in dsp.js.
+    const beatFlash = reducedMotionQuery.matches ? 0 : audioPulse;
+    u.uAudioPulse.value  = beatFlash;
 
     cinPass.uniforms.uTime.value = simTime;
     // Pulse (onset transient) + mid-bass swell both drive bloom so kick hits AND
     // bass guitar create a visible flash without competing with each other.
-    const targetBloom = clamp(uiV.bloom + audioPulse * 0.22 + audioMidBassSmooth * 0.14, 0, 3);
+    const targetBloom = clamp(uiV.bloom + beatFlash * 0.22 + audioMidBassSmooth * 0.14, 0, 3);
     if (bloomPass.strength !== targetBloom) bloomPass.strength = targetBloom;
     // Fillrate optimization for low-end / no-GPU / software renderers:
     // When bloom is near zero, disable UnrealBloomPass so EffectComposer completely skips the 5 mip passes.
@@ -2219,6 +2239,10 @@ function animate(now = performance.now()) {
     stars.rotation.y = reducedMotionQuery.matches ? 0 : simTime * 0.009;
 
     const currentRadius = camera.position.distanceTo(orbit.target);
+    // Only OrbitControls changes the distance between frames, so a difference here is
+    // the visitor scrolling or pinching. Adopt it as the new resting distance; the
+    // easing below used to pull every manual zoom straight back to the default.
+    if (Math.abs(currentRadius - settledRadius) > 1e-3) targetCameraRadius = currentRadius;
     if (isZoomingActive || Math.abs(currentRadius - targetCameraRadius) > 0.5) {
         const lerpedRadius = approach(currentRadius, targetCameraRadius, reducedMotionQuery.matches ? 0.2 : 0.1, dt);
         tempDir.subVectors(camera.position, orbit.target);
@@ -2229,6 +2253,7 @@ function animate(now = performance.now()) {
     }
 
     orbit.update();
+    settledRadius = camera.position.distanceTo(orbit.target);
     renderer.info.reset();
     // The GPU timer is only armed while the stats readout is visible: issuing
     // timer queries every frame would cost driver work and hold GPU query objects
@@ -2251,6 +2276,8 @@ renderer.domElement.addEventListener('webglcontextlost', (e) => {
 renderer.domElement.addEventListener('webglcontextrestored', () => {
     if (pausedByContextLoss) contextPaused = false;
     pausedByContextLoss = false;
+    // Extensions and queries from the lost context are dead objects.
+    gpuTimer = new GPUTimer(gl);
     resetPerformanceClocks();
     resizeExperience();
     document.getElementById('fatal-banner').classList.remove('visible');
@@ -2266,16 +2293,10 @@ function resizeExperience() {
     const w = Math.max(1, innerWidth), h = Math.max(1, innerHeight);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
-    const dpr = effectiveDPR();
-    renderer.setPixelRatio(dpr);
-    renderer.setSize(w, h, false);
-    // setPixelRatio already re-runs setSize on the composer chain; calling both
-    // reallocated every render target twice per resize event.
-    composer.setPixelRatio(dpr);
-    composer.setSize(w, h);
-    partMat.uniforms.uPixel.value = dpr;
-    partMat.uniforms.uViewportHeight.value = Math.max(1, h * dpr);
+    setRenderRatio(effectiveDPR());
     updateCinematicAspect(w, h);
+    // Resizing clears the canvas, so a paused field needs a frame drawn into it.
+    wakeWhilePaused();
 }
 const onWindowResize = () => {
     if (!resizeRaf) resizeRaf = requestAnimationFrame(resizeExperience);
@@ -2288,7 +2309,7 @@ reducedMotionQuery.addEventListener?.('change', () => {
     orbit.autoRotateSpeed = reduced ? 0 : 0.28;
     // Post-processing intensity is now cached rather than recomputed per frame, so it
     // must be refreshed when the preference flips mid-session.
-    updateCinematicQuality(clamp((adaptiveScale - 0.58) / 0.42, 0, 1));
+    updateCinematicQuality(clamp((adaptiveScale - MIN_RENDER_SCALE) / (1 - MIN_RENDER_SCALE), 0, 1));
     if (reduced) {
         shapeTween = null;
         stars.rotation.y = 0;
@@ -2297,30 +2318,43 @@ reducedMotionQuery.addEventListener?.('change', () => {
 
 // A MediaStreamTrack cannot be restarted once stopped, so "full teardown on tab
 // hide" (documented in README/ARCHITECTURE) means re-acquiring the camera and
-// microphone when the tab becomes visible again. Remember what was live at hide
+// microphone when the tab becomes visible again. Remember what was wanted at hide
 // time so only those inputs come back, and never resurrect one the visitor had
 // turned off before the tab left.
-let suspendCameraOnHide = false;
-let suspendAudioOnHide = false;
+//
+// "Wanted" includes an input that is still starting. Loading the gesture engine can
+// take many seconds, and checking only for 'on' let a camera that was starting come
+// up, and stay live, in a tab nobody was looking at.
+let resumeCamera = false;
+let resumeAudio = false;
+function resumeSuspendedInputs() {
+    if (document.hidden) return;
+    // An interrupted start may still be unwinding; its own `finally` calls back here.
+    if (resumeCamera && !neuralBusy) {
+        resumeCamera = false;
+        void enableNeuralLink();
+    }
+    if (resumeAudio && !audioBusy) {
+        resumeAudio = false;
+        void enableAudioReactivity();
+    }
+}
 document.addEventListener('visibilitychange', () => {
     resetPerformanceClocks();
+    cancelVideoInference();
     if (document.hidden) {
-        suspendCameraOnHide = neuralState === 'on';
-        suspendAudioOnHide = audioState === 'on';
-        if (suspendCameraOnHide) stopCameraTracks({ disposeBackend: true });
-        if (suspendAudioOnHide) stopAudioTracks();
-        cancelVideoInference();
+        if (neuralState !== 'off') {
+            resumeCamera = true;
+            stopCameraTracks({ disposeBackend: true });
+            setNeuralStatus('Camera paused while this tab is hidden.');
+        }
+        if (audioState !== 'off') {
+            resumeAudio = true;
+            stopAudioTracks();
+            setAudioStatus('Microphone paused while this tab is hidden.');
+        }
     } else {
-        cancelVideoInference();
-        if (suspendCameraOnHide) {
-            suspendCameraOnHide = false;
-            void enableNeuralLink();
-        }
-        if (suspendAudioOnHide) {
-            suspendAudioOnHide = false;
-            void enableAudioReactivity();
-        }
-        if (neuralState === 'on') scheduleVideoInference();
+        resumeSuspendedInputs();
     }
 });
 
@@ -2375,7 +2409,7 @@ window.addEventListener('pageshow', (event) => {
 });
 
 resizeExperience();
-applyRenderScale(adaptiveScale, true);
+applyRenderScale(adaptiveScale);
 
 // Compile scene materials early when KHR_parallel_shader_compile is available.
 try {
@@ -2404,6 +2438,11 @@ window.addEventListener('error', (event) => reportUnhandled(event.message));
 // zone.
 window.__qsReady = true;
 document.body.dataset.qsReady = 'true';
+{
+    // A slow load that finished after all: take back the notice from src/boot.js.
+    const banner = document.getElementById('fatal-banner');
+    if (banner.dataset.notice === 'boot') banner.classList.remove('visible');
+}
 // Let the field settle in (intro camera move, first bloom) before greeting.
 scheduleIntro(1400);
 
@@ -2425,6 +2464,8 @@ window.__qsGesture = Object.freeze({
         handInfl,
         handWorldPos: { x: handWorldPos.x, y: handWorldPos.y, z: handWorldPos.z },
         targetCameraRadius,
+        cameraRadius: camera.position.distanceTo(orbit.target),
+        simTime,
         isZoomingActive,
         chaos: uiV.chaos,
         uHandInfl: partMat.uniforms.uHandInfl.value,
@@ -2454,7 +2495,8 @@ window.__qsAudio = Object.freeze({
         midBassSmooth: audioMidBassSmooth,
         midSmooth:     audioMidSmooth,
         trebleSmooth:  audioTrebleSmooth,
-        pulse:         audioPulse
+        pulse:         audioPulse,
+        flash:         partMat.uniforms.uAudioPulse.value
     }),
     // The real AudioContext state, so a test can assert the reported UI state and the
     // actual audio graph agree -- the exact thing the stale-session race broke.

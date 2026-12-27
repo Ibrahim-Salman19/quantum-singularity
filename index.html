@@ -107,7 +107,7 @@
               "name": "How does Quantum Singularity simulate 110,000 particles with zero CPU overhead?",
               "acceptedAnswer": {
                 "@type": "Answer",
-                "text": "Quantum Singularity derives all particle 3D coordinates entirely within the GLSL vertex shader using procedural mathematical functions parameterized by the particle vertex ID (gl_VertexID) and elapsed time. Because positions are calculated on the GPU, zero bytes of position buffer arrays are uploaded from CPU to GPU each frame."
+                "text": "Quantum Singularity derives all particle 3D coordinates entirely within the GLSL vertex shader using procedural mathematical functions from a per-particle index attribute and elapsed time. Because positions are calculated on the GPU, there is no position buffer and no particle data is uploaded per frame."
               }
             },
             {
@@ -131,7 +131,7 @@
               "name": "How does the audio reactivity work in real-time?",
               "acceptedAnswer": {
                 "@type": "Answer",
-                "text": "The Web Audio API AnalyserNode splits live microphone input into four psychoacoustic frequency bands: Sub-Bass (20-60 Hz), Bass (60-250 Hz), Mid (250-2000 Hz), and Treble (2000-8000 Hz). An exponential moving average automatically calibrates to the room ambient noise floor for adaptive beat detection without manual sensitivity sliders."
+                "text": "The Web Audio API AnalyserNode splits live microphone input into four psychoacoustic frequency bands: Sub-Bass (20-80 Hz), Mid-Bass (80-250 Hz), Mid (250-2000 Hz), and Treble (2000-8000 Hz). An exponential moving average automatically calibrates to the room ambient noise floor for adaptive beat detection without manual sensitivity sliders."
               }
             }
           ]
@@ -144,13 +144,40 @@
     <link rel="manifest" href="/manifest.json">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
-    <link rel="preconnect" href="https://unpkg.com" crossorigin>
-    <link rel="preconnect" href="https://storage.googleapis.com" crossorigin>
     <link rel="stylesheet" id="webfonts" href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;700&amp;display=swap" media="print">
     <script src="src/fonts.js" async></script>
     <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;700&amp;display=swap"></noscript>
     <link rel="stylesheet" href="src/styles.css">
+<!-- Written by scripts/vendor-three.mjs. Must stay above the module preloads: some
+     browsers ignore an import map that appears after a module has been requested. -->
+<script type="importmap">
+{
+    "imports": {
+        "three": "./vendor/three-0.185.1/three.module.min.js",
+        "three/addons/": "./vendor/three-0.185.1/addons/"
+    },
+    "integrity": {
+        "./vendor/three-0.185.1/addons/controls/OrbitControls.js": "sha384-4rziNxOBZKQ69i+w+f89KJ55TCYquwchVbByQwmaOeIOXdOU2PLDn3kOfXHwIJC9",
+        "./vendor/three-0.185.1/addons/postprocessing/EffectComposer.js": "sha384-9Rdp95mYHRj8gGxPz4TqkDaCUh8rd67b7V5slkjz7GA9uNXtykhptQdEPPOocbUn",
+        "./vendor/three-0.185.1/addons/postprocessing/MaskPass.js": "sha384-5MFlCMNYgjI2KQDXH12DjwyKtWiXRsrFMMGKIP3pCQemWtt1INLwPKwZDF0TEKG9",
+        "./vendor/three-0.185.1/addons/postprocessing/OutputPass.js": "sha384-3IFYrRLOw90S3gt5Xi3JVTJrETpklthjLSmnmeyqxQmh1knUIaGPwbRsk35kgNoW",
+        "./vendor/three-0.185.1/addons/postprocessing/Pass.js": "sha384-927X5fcqlqKPsXZV1w3tv5BZx797OXX3D/TDJk0FHwJd12z58B5aqS77g5LZoprI",
+        "./vendor/three-0.185.1/addons/postprocessing/RenderPass.js": "sha384-uXlYrFHzQTAiW5xsJFs0kB/Pym7jA0qunZ+aS1V25CJ1MjaKbgNQv5SjoEzNoa4F",
+        "./vendor/three-0.185.1/addons/postprocessing/ShaderPass.js": "sha384-0DjIyth2/18aCmCo4x7GEOqSJTu3uNx5ptRg+rlkZ7zs9MlNfUXVEhbUuzVzglaG",
+        "./vendor/three-0.185.1/addons/postprocessing/UnrealBloomPass.js": "sha384-HZL+5ILFcHlBFu9mQNWD9y0+a1Soe3WyoO6G350cB6WhhmkttNSftznMx5wP2QWd",
+        "./vendor/three-0.185.1/addons/shaders/CopyShader.js": "sha384-Hxod3deUgRexb42wOr+7J8ySu/QNr1oXlCfY9bivrSKBseng+R34eirHq/Rvvxee",
+        "./vendor/three-0.185.1/addons/shaders/LuminosityHighPassShader.js": "sha384-pJrfb1+CmauCtIjocA5YIJaosvBlTpTYBJLn6km9pktlMGoyTXhviuXjgzV2jcns",
+        "./vendor/three-0.185.1/addons/shaders/OutputShader.js": "sha384-7B5u2okAR4bArb4emcYnTiZPFpV3wPNvV3ZY9xre0xp3cNKs2TeaYiOyMDa/bDAi",
+        "./vendor/three-0.185.1/three.core.min.js": "sha384-rx+KIp/9ptjArhnFAcpVoOc/ynktDsRtRJKIbC7YVKylEvFu8sgmzk9RmQ+CIV48",
+        "./vendor/three-0.185.1/three.module.min.js": "sha384-QHQk1LzjJlJYNdthXjKCmffpDRZL3EqJ7LfqBzyKyvGgjAYM2ZVuYtFGg42NcAJ/",
+        "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.35/vision_bundle.mjs": "sha384-Ll1OFMb+0geb9fpvYvxFbnpB/UjqBeQ2iVta6EtAGmIW2s0Oed/AhFDe+32PXnKs",
+        "https://unpkg.com/@mediapipe/tasks-vision@0.10.35/vision_bundle.mjs": "sha384-Ll1OFMb+0geb9fpvYvxFbnpB/UjqBeQ2iVta6EtAGmIW2s0Oed/AhFDe+32PXnKs"
+    }
+}
+</script>
+    <link rel="modulepreload" href="src/main.js">
+    <link rel="modulepreload" href="vendor/three-0.185.1/three.module.min.js" integrity="sha384-QHQk1LzjJlJYNdthXjKCmffpDRZL3EqJ7LfqBzyKyvGgjAYM2ZVuYtFGg42NcAJ/">
+    <link rel="modulepreload" href="vendor/three-0.185.1/three.core.min.js" integrity="sha384-rx+KIp/9ptjArhnFAcpVoOc/ynktDsRtRJKIbC7YVKylEvFu8sgmzk9RmQ+CIV48">
 </head>
 <body>
 <noscript>
@@ -185,7 +212,12 @@
     <div id="controls" class="glass-panel collapsed">
         <div class="control-heading">
             <span>Control surface</span>
-            <span class="control-hint">R resets</span>
+        </div>
+        <div class="control-actions" role="group" aria-label="Scene actions">
+            <button type="button" id="pause-btn" title="Pause or resume (Space)">Pause</button>
+            <button type="button" id="share-btn" title="Copy a link to this scene (C)">Copy link</button>
+            <button type="button" id="snapshot-btn" title="Save an image (S)">Save image</button>
+            <button type="button" id="reset-btn" title="Reset controls and view (R)">Reset</button>
         </div>
 
         <div class="control-section">
@@ -266,14 +298,15 @@
 
 <!-- Runtime status -->
 <div id="bottom-hud" class="glass-panel" aria-label="Runtime status">
-    <div class="hud-item"><span class="hud-label">Render</span><span id="hud-mode">GPU accelerated</span></div>
-    <div class="hud-item"><span class="hud-label">Field</span><span id="hud-particles">80K PTS</span></div>
+    <div class="hud-item"><span class="hud-label">Render</span><span id="hud-mode">Loading</span></div>
+    <div class="hud-item"><span class="hud-label">Field</span><span id="hud-particles">-- PTS</span></div>
     <div class="hud-item"><span class="hud-label">Frame</span><span id="hud-fps">FPS: --</span></div>
     <button type="button" id="stats-btn" class="hud-help-btn focus-action" title="Toggle GPU/perf detail (P)" aria-pressed="false"><span>Stats</span><span class="keycap-inline" aria-hidden="true">P</span></button>
     <button type="button" id="focus-btn" class="hud-help-btn focus-action" title="Toggle focus mode (F)" aria-pressed="false"><span>Focus</span><span class="keycap-inline" aria-hidden="true">F</span></button>
     <button type="button" id="hud-help-btn" class="hud-help-btn" title="Open guide (H)"><span>Guide</span><span class="keycap-inline" aria-hidden="true">H</span></button>
 </div>
 
+<div id="toast" role="status" aria-live="polite"></div>
 <div id="pointer-reticle" aria-hidden="true"></div>
 <div id="gesture-ring" aria-hidden="true"></div>
 <button type="button" id="focus-exit" title="Exit focus mode (F)"><span>Exit focus</span><span class="keycap-inline" aria-hidden="true">F</span></button>
@@ -316,7 +349,7 @@
                 </div>
                 <div class="guide-card">
                     <div class="card-title">Pointer</div>
-                    <div class="card-desc">Move a mouse or single touch across the canvas to create a temporary attractor.</div>
+                    <div class="card-desc">Move the mouse or a finger to pull the particles. Drag to turn the view, and scroll or pinch to zoom. Double-click to return to the default distance.</div>
                 </div>
                 <div class="guide-card">
                     <div class="card-title">Sound</div>
@@ -329,7 +362,7 @@
                 <div class="shortcut-row">
                     <div class="shortcut-chip"><span class="kbd">H</span><span>Guide</span></div>
                     <div class="shortcut-chip"><span class="kbd">B</span><span>Engineering notes</span></div>
-                    <div class="shortcut-chip"><span class="kbd">R</span><span>Reset sliders</span></div>
+                    <div class="shortcut-chip"><span class="kbd">R</span><span>Reset controls and view</span></div>
                     <div class="shortcut-chip"><span class="kbd">F</span><span>Focus mode</span></div>
                     <div class="shortcut-chip"><span class="kbd">1-6</span><span>Switch topology</span></div>
                     <div class="shortcut-chip"><span class="kbd">P</span><span>Performance stats</span></div>
@@ -343,7 +376,7 @@
         </div>
 
         <div class="modal-footer">
-            <span class="modal-footnote">Reopen anytime with <span class="kbd">H</span></span>
+            <span class="modal-footnote"><span class="pointer-fine">Reopen anytime with <span class="kbd">H</span></span><span class="pointer-coarse">Reopen anytime from the Guide button</span></span>
             <div class="modal-actions">
                 <button type="button" id="modal-continue" class="btn-secondary">Continue without camera</button>
                 <button type="button" id="modal-launch" class="btn-launch">Enable camera</button>
@@ -360,7 +393,7 @@
         <div class="modal-header">
             <div class="modal-eyebrow">Engineering notes</div>
             <h2 id="eng-title">What's actually running under the hood.</h2>
-            <p id="eng-description">No framework, no build step, no server. One static HTML file, several subsystems, tested end to end.</p>
+            <p id="eng-description">No framework, no build step, no server. Native ES modules served as they are, tested end to end.</p>
         </div>
 
         <div class="modal-layout">
@@ -379,7 +412,7 @@
                 </div>
                 <div class="guide-card">
                     <div class="card-title">Adaptive quality budget</div>
-                    <div class="card-desc">Particle count, pixel ratio, and inference rate are tiered from device memory and core count at boot, then trimmed live from measured frame time &mdash; never fixed for "average" hardware.</div>
+                    <div class="card-desc">Particle count, pixel ratio, and inference rate are tiered from the GPU, memory and core count at boot, then adjusted live from measured frame time. Quality is only given up while that actually buys frames.</div>
                 </div>
                 <div class="guide-card">
                     <div class="card-title">Zero-allocation hot path</div>
@@ -391,7 +424,7 @@
                 <div class="modal-side-title">By the numbers</div>
                 <div class="shortcut-row">
                     <div class="shortcut-chip"><span class="kbd" id="eng-stat-particles">&mdash;</span><span>GPU particles</span></div>
-                    <div class="shortcut-chip"><span class="kbd">59</span><span>Playwright e2e tests</span></div>
+                    <div class="shortcut-chip"><span class="kbd">114</span><span>Playwright browser tests</span></div>
                     <div class="shortcut-chip"><span class="kbd">3</span><span>Fused input modalities</span></div>
                     <div class="shortcut-chip"><span class="kbd">0</span><span>Server functions</span></div>
                     <div class="shortcut-chip"><span class="kbd">0</span><span>Per-frame GC allocations</span></div>
@@ -412,24 +445,7 @@
 
 <div id="fatal-banner" role="alert" aria-live="assertive"></div>
 
-<script type="importmap">
-{"imports":{
-    "three":"https://cdn.jsdelivr.net/npm/three@0.185.1/build/three.module.js",
-    "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.185.1/examples/jsm/"
-},
-"integrity":{
-    "https://cdn.jsdelivr.net/npm/three@0.185.1/build/three.module.js":"sha384-Ecdwhw2t8c3nTR0hkEDZbwj+5rkKqzJ376RCQN2x1uofujOCuW/EvGg3BQzE7TS6",
-    "https://cdn.jsdelivr.net/npm/three@0.185.1/examples/jsm/controls/OrbitControls.js":"sha384-4rziNxOBZKQ69i+w+f89KJ55TCYquwchVbByQwmaOeIOXdOU2PLDn3kOfXHwIJC9",
-    "https://cdn.jsdelivr.net/npm/three@0.185.1/examples/jsm/postprocessing/EffectComposer.js":"sha384-9Rdp95mYHRj8gGxPz4TqkDaCUh8rd67b7V5slkjz7GA9uNXtykhptQdEPPOocbUn",
-    "https://cdn.jsdelivr.net/npm/three@0.185.1/examples/jsm/postprocessing/RenderPass.js":"sha384-uXlYrFHzQTAiW5xsJFs0kB/Pym7jA0qunZ+aS1V25CJ1MjaKbgNQv5SjoEzNoa4F",
-    "https://cdn.jsdelivr.net/npm/three@0.185.1/examples/jsm/postprocessing/UnrealBloomPass.js":"sha384-HZL+5ILFcHlBFu9mQNWD9y0+a1Soe3WyoO6G350cB6WhhmkttNSftznMx5wP2QWd",
-    "https://cdn.jsdelivr.net/npm/three@0.185.1/examples/jsm/postprocessing/ShaderPass.js":"sha384-0DjIyth2/18aCmCo4x7GEOqSJTu3uNx5ptRg+rlkZ7zs9MlNfUXVEhbUuzVzglaG",
-    "https://cdn.jsdelivr.net/npm/three@0.185.1/examples/jsm/postprocessing/OutputPass.js":"sha384-3IFYrRLOw90S3gt5Xi3JVTJrETpklthjLSmnmeyqxQmh1knUIaGPwbRsk35kgNoW",
-    "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.35/vision_bundle.mjs":"sha384-Ll1OFMb+0geb9fpvYvxFbnpB/UjqBeQ2iVta6EtAGmIW2s0Oed/AhFDe+32PXnKs",
-    "https://unpkg.com/@mediapipe/tasks-vision@0.10.35/vision_bundle.mjs":"sha384-Ll1OFMb+0geb9fpvYvxFbnpB/UjqBeQ2iVta6EtAGmIW2s0Oed/AhFDe+32PXnKs"
-}}
-</script>
-
-<script type="module" src="src/main.js"></script>
+<script type="module" src="src/main.js" id="app-module"></script>
+<script src="src/boot.js"></script>
 </body>
 </html>

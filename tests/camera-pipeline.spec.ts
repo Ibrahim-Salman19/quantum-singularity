@@ -57,4 +57,20 @@ test.describe('Camera & Gesture Backend Pipeline', () => {
     await expect(page.locator('#gname')).toHaveText('No gesture');
     await expect(page.locator('#camera-toggle')).toHaveAttribute('aria-pressed', 'false');
   });
+
+  // The unpkg mirror used to be tried only for the MediaPipe module. The WASM runtime is
+  // downloaded later, and when jsdelivr failed there the camera simply did not start.
+  test('REGRESSION: the camera starts from the second mirror when the first is down', async ({ page }) => {
+    test.setTimeout(150000);
+    await page.route(/cdn\.jsdelivr\.net\/npm\/@mediapipe\//, (route) => route.abort());
+    const mirrored = new Set<string>();
+    page.on('requestfinished', (request) => {
+      if (/unpkg\.com.*\.wasm$/.test(request.url())) mirrored.add(new URL(request.url()).pathname);
+    });
+    await page.goto('/', { waitUntil: 'load', timeout: 60000 });
+    await page.waitForFunction(() => window.__qsReady === true, { timeout: 45000 });
+    await page.click('#camera-toggle');
+    await expect(page.locator('#camera-toggle')).toHaveText('Disable camera', { timeout: 90000 });
+    expect(mirrored.size).toBe(1);
+  });
 });

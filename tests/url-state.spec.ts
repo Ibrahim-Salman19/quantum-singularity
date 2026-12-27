@@ -59,12 +59,41 @@ test.describe('URL hash state serialization', () => {
         expect(params.get('t')).not.toBeNull();
     });
 
-    test('HUD shows "Link copied!" after C key and reverts', async ({ page }) => {
+    test('C key confirms the copy, and the message goes away', async ({ page, context }) => {
+        await context.grantPermissions(['clipboard-read', 'clipboard-write']);
         await page.goto('/');
         await page.waitForFunction(() => (window as any).__qsReady === true);
         await page.keyboard.press('c');
-        await expect(page.locator('#hud-mode')).toContainText('Link copied', { timeout: 5000 });
-        // After 1.8s it should revert
-        await expect(page.locator('#hud-mode')).not.toContainText('Link copied', { timeout: 8000 });
+        await expect(page.locator('#toast')).toHaveText('Link copied', { timeout: 5000 });
+        await expect(page.locator('#toast')).toHaveClass(/visible/);
+        // Emptied as well as hidden, so that the next copy is announced again.
+        await expect(page.locator('#toast')).not.toHaveClass(/visible/, { timeout: 8000 });
+        await expect(page.locator('#toast')).toHaveText('');
+    });
+
+    test('REGRESSION: a blocked clipboard is not reported as a copy', async ({ page }) => {
+        // The HUD used to say "Link copied!" whether or not anything was copied.
+        await page.addInitScript(() => {
+            navigator.clipboard.writeText = () => Promise.reject(new DOMException('denied', 'NotAllowedError'));
+        });
+        await page.goto('/#ch=1.50');
+        await page.waitForFunction(() => (window as any).__qsReady === true);
+        await page.keyboard.press('3');
+        await expect(page.locator('#info-title')).toContainText('Tesseract', { timeout: 5000 });
+        await page.keyboard.press('c');
+        await expect(page.locator('#toast')).toContainText('address bar', { timeout: 5000 });
+        // The link has to be somewhere the visitor can still take it from.
+        const params = new URLSearchParams(new URL(page.url()).hash.slice(1));
+        expect(Number(params.get('ch'))).toBeCloseTo(1.5, 1);
+        expect(Number(params.get('t'))).toBeGreaterThan(0);
+    });
+
+    test('REGRESSION: opening a shared link in a tab that already shows the site applies it', async ({ page }) => {
+        await page.goto('/');
+        await page.waitForFunction(() => (window as any).__qsReady === true);
+        await page.evaluate(() => { location.hash = 't=2&ch=1.20&p=3'; });
+        await expect(page.locator('#info-title')).toContainText('Tesseract', { timeout: 5000 });
+        expect(Number(await page.inputValue('#chaos'))).toBeCloseTo(1.2, 1);
+        await expect(page.locator('.swatch[data-pal="3"]')).toHaveAttribute('aria-pressed', 'true');
     });
 });

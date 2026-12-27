@@ -59,7 +59,7 @@ check('Module entry points', () => {
 
 // 2. Every JS file parses.
 check('JavaScript syntax', () => {
-    const files = [...srcFiles, ...walk('scripts', '.js'), ...walk('tests/unit', '.js'), 'playwright.config.js'];
+    const files = [...srcFiles, ...walk('scripts', '.js'), ...walk('scripts', '.mjs'), ...walk('tests', '.mjs'), ...walk('tests/unit', '.js'), 'playwright.config.js'];
     for (const f of files) {
         try {
             execFileSync(process.execPath, ['--check', path.join(rootDir, f)], { stdio: 'pipe' });
@@ -125,39 +125,105 @@ check('Every getElementById() target exists', () => {
     return `${refs.size} references`;
 });
 
-// 5. Subresource Integrity covers every CDN module the page can load.
-check('Import map SRI coverage', () => {
+// 5. Subresource Integrity covers every library module the page can load. Three.js is
+//    served from vendor/, so its hashes are recomputed from the files; a stale one would
+//    leave the browser refusing the module and the page stuck on "Loading".
+check('Library integrity (vendored Three.js, MediaPipe mirrors)', () => {
     const mapMatch = html.match(/<script type="importmap">([\s\S]*?)<\/script>/);
     if (!mapMatch) throw new Error('no <script type="importmap"> block');
-    const importMap = JSON.parse(mapMatch[1]);
-    const integrity = importMap.integrity || {};
+    const { imports = {}, integrity = {} } = JSON.parse(mapMatch[1]);
     const hashPattern = /^sha384-[A-Za-z0-9+/]{64}={0,2}$/;
+    const sri = (rel) => `sha384-${createHash('sha384').update(fs.readFileSync(path.join(rootDir, rel))).digest('base64')}`;
     for (const [url, hash] of Object.entries(integrity)) {
         if (!hashPattern.test(hash)) throw new Error(`malformed integrity hash for ${url}`);
+        if (/^https:/.test(url)) continue;
+        if (!exists(url)) throw new Error(`integrity lists ${url}, which does not exist`);
+        if (sri(url) !== hash) throw new Error(`${url} does not match its integrity hash: run npm run vendor`);
     }
-    const covered = (url) => Object.hasOwn(integrity, url);
-    const entries = Object.entries(importMap.imports || {});
-    for (const [spec, url] of entries.filter(([s]) => !s.endsWith('/'))) {
-        if (!covered(url)) throw new Error(`imports["${spec}"] -> ${url} has no integrity entry`);
+
+    // Walk the real graph from src/main.js: the browser loads transitive files too
+    // (three.core.min.js, Pass.js, the shader files), and each one needs a hash.
+    const resolve = (specifier, from) => {
+        if (specifier.startsWith('.')) return `./${path.posix.join(path.posix.dirname(from), specifier)}`;
+        if (Object.hasOwn(imports, specifier)) return imports[specifier];
+        const prefix = Object.keys(imports).find((key) => key.endsWith('/') && specifier.startsWith(key));
+        if (!prefix) throw new Error(`${from} imports "${specifier}", which the import map does not define`);
+        return imports[prefix] + specifier.slice(prefix.length);
+    };
+    const queue = [...srcText['src/main.js'].matchAll(/import\(\s*['"]([^'"]+)['"]\s*\)/g)].map((m) => resolve(m[1], 'src/main.js'));
+    const loaded = new Set();
+    while (queue.length) {
+        const url = queue.shift();
+        if (loaded.has(url)) continue;
+        loaded.add(url);
+        if (!Object.hasOwn(integrity, url)) throw new Error(`${url} is loaded without an integrity hash: run npm run vendor`);
+        for (const m of read(url).matchAll(/\b(?:import|export)\b[^;'"]*?\bfrom\s*['"]([^'"]+)['"]/g)) queue.push(resolve(m[1], url));
     }
-    // Prefix mappings ("three/addons/") are resolved by hand for every literal import().
-    const prefixes = entries.filter(([s]) => s.endsWith('/'));
-    let dynamic = 0;
-    for (const m of allSource.matchAll(/import\(\s*['"]([^'"]+)['"]\s*\)/g)) {
-        const prefix = prefixes.find(([p]) => m[1].startsWith(p));
-        if (!prefix) continue;
-        const resolved = prefix[1] + m[1].slice(prefix[0].length);
-        if (!covered(resolved)) throw new Error(`import('${m[1]}') -> ${resolved} has no integrity entry`);
-        dynamic++;
+    if (!loaded.size) throw new Error('src/main.js loads no library modules');
+    const shipped = walk('vendor', '.js').map((rel) => `./${rel}`);
+    const unused = shipped.filter((url) => !loaded.has(url));
+    if (unused.length) throw new Error(`vendored but never loaded: ${unused.join(', ')}`);
+
+    // A preload whose integrity differs from the import map's is discarded and the file
+    // is downloaded twice.
+    for (const [, href, attrs] of html.matchAll(/<link rel="modulepreload" href="(vendor\/[^"]+)"([^>]*)>/g)) {
+        if (attrs.match(/integrity="([^"]+)"/)?.[1] !== integrity[`./${href}`]) throw new Error(`preload of ${href} does not carry the import map's integrity`);
     }
+
+    // Once `npm ci` has run, the committed copy must equal the pinned npm release.
+    let provenance = 'not compared with npm (three is not installed)';
+    if (exists('node_modules/three/package.json')) {
+        const { version } = JSON.parse(read('node_modules/three/package.json'));
+        if (!shipped.every((url) => url.startsWith(`./vendor/three-${version}/`))) throw new Error(`vendor/ is not Three.js ${version}: run npm run vendor`);
+        for (const url of shipped) {
+            const inner = url.slice(`./vendor/three-${version}/`.length);
+            const original = inner.startsWith('addons/') ? `examples/jsm/${inner.slice('addons/'.length)}` : `build/${inner}`;
+            if (sri(url) !== sri(`node_modules/three/${original}`)) throw new Error(`${url} differs from three@${version}`);
+        }
+        provenance = `identical to three@${version}`;
+    }
+
     // The MediaPipe mirrors are built from template literals; check them explicitly.
-    const version = srcText['src/main.js'].match(/const MP_VERSION = '([^']+)'/)?.[1];
-    if (!version) throw new Error('MP_VERSION not found in src/main.js');
+    const mp = srcText['src/main.js'].match(/const MP_VERSION = '([^']+)'/)?.[1];
+    if (!mp) throw new Error('MP_VERSION not found in src/main.js');
     for (const origin of ['https://cdn.jsdelivr.net/npm', 'https://unpkg.com']) {
-        const url = `${origin}/@mediapipe/tasks-vision@${version}/vision_bundle.mjs`;
-        if (!covered(url)) throw new Error(`MediaPipe bundle ${url} has no integrity entry`);
+        const url = `${origin}/@mediapipe/tasks-vision@${mp}/vision_bundle.mjs`;
+        if (!Object.hasOwn(integrity, url)) throw new Error(`MediaPipe bundle ${url} has no integrity entry`);
     }
-    return `${Object.keys(integrity).length} hashes, ${dynamic} addon imports, MediaPipe ${version}`;
+    return `${loaded.size} vendored files, ${provenance}, MediaPipe ${mp}`;
+});
+
+// The script decides whether the controls are a drawer; the stylesheet draws it. When
+// their breakpoints differed, tablets got neither the panel nor the button to open it.
+check('Compact layout breakpoint (main.js matches styles.css)', () => {
+    const query = srcText['src/main.js'].match(/compactLayout = matchMedia\('([^']+)'\)/)?.[1];
+    if (!query) throw new Error('compactLayout query not found in src/main.js');
+    if (!read('src/styles.css').includes(`@media ${query} {`)) throw new Error(`styles.css has no "@media ${query}" block`);
+    return query;
+});
+
+// The browser suite is split across two CI jobs by listing files, so a new spec that is
+// not added to either list would never run. The documented counts are compared with each
+// other only: the true ones need the test runners, which this script does without.
+check('Test wiring (every spec runs in CI, documented counts agree)', () => {
+    const { scripts } = JSON.parse(read('package.json'));
+    const ci = `${scripts['test:fast']} ${scripts['test:gpu']}`.split(' ');
+    const specs = walk('tests', '.spec.ts');
+    const missing = specs.filter((spec) => !ci.includes(spec));
+    if (missing.length) throw new Error(`not in test:fast or test:gpu: ${missing.join(', ')}`);
+    const found = [];
+    for (const [kind, pattern] of [
+        ['unit', /\b(\d+) (?:Node )?unit tests|`node --test`, (\d+) tests/g],
+        ['browser', /\b(\d+)(?:<\/span><span>| )(?:Playwright (?:browser )?|browser )tests|Playwright, (\d+) tests/g]
+    ]) {
+        const counts = new Map();
+        for (const file of ['README.md', 'ARCHITECTURE.md', 'VALIDATION.md', 'llms.txt', 'llms-full.txt', 'index.html']) {
+            for (const m of read(file).matchAll(pattern)) counts.set(m[1] || m[2], [...(counts.get(m[1] || m[2]) || []), file]);
+        }
+        if (counts.size > 1) throw new Error(`${kind} test counts differ: ${[...counts].map(([n, files]) => `${n} in ${[...new Set(files)].join(', ')}`).join('; ')}`);
+        found.push(`${[...counts.keys()][0]} ${kind}`);
+    }
+    return `${specs.length} spec files; ${found.join(', ')}`;
 });
 
 // 6. Topology count agrees across the slider, keyboard, info table, share links.
@@ -199,8 +265,9 @@ check('Deploy set (referenced files exist and are not .vercelignored)', () => {
         if (!exists(rel)) throw new Error(`${rel} is referenced but does not exist`);
         if (ignored(rel)) throw new Error(`${rel} is referenced but excluded by .vercelignore`);
     }
-    for (const rel of srcFiles) if (ignored(rel)) throw new Error(`${rel} is excluded by .vercelignore`);
-    return `${refs.size} referenced files + ${srcFiles.length} modules`;
+    const modules = [...srcFiles, ...walk('vendor', '.js')];
+    for (const rel of modules) if (ignored(rel)) throw new Error(`${rel} is excluded by .vercelignore`);
+    return `${refs.size} referenced files + ${modules.length} modules`;
 });
 
 // 8. Hosting config and crawler files.
