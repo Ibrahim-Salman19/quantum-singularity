@@ -455,13 +455,28 @@ const bloomPass = new UnrealBloomPass(
     new THREE.Vector2(innerWidth, innerHeight),
     INITIAL_BLOOM,
     0,
-    0.9
+    hdrSupported ? 0.9 : 0.6    // an 8-bit frame stops at 1, which would leave nothing to blur
 );
 // Tight glow, little haze: the default mix gives the widest blurs almost as much weight
 // as the narrow ones, which in HDR lays a grey veil over the black parts of the frame.
 const BLOOM_GAIN = 0.42;   // slider units to pass strength, for an HDR source
 bloomPass.compositeMaterial.uniforms.bloomFactors.value = [1.0, 0.46, 0.18, 0.042, 0.010];
 bloomPass.materialHighPassFilter.fragmentShader = BRIGHT_PASS_FRAGMENT_SHADER;
+// The blurs are a fixed number of texels wide. Sized in device pixels, the glow would be
+// half as wide on a 2x screen at four times the cost, change whenever the governor lowers
+// the resolution, and differ between the screen and a saved image. Size it in CSS pixels.
+const sizeBloom = bloomPass.setSize.bind(bloomPass);
+bloomPass.setSize = (width, height) => {
+    const ratio = Math.max(1, renderer.getPixelRatio());
+    sizeBloom(width / ratio, height / ratio);
+};
+// The pass allocates half-float targets whatever the device can do. Where those cannot be
+// rendered to, every blur would fail with a GL error and the glow would be missing.
+if (!hdrSupported) {
+    for (const target of [bloomPass.renderTargetBright, ...bloomPass.renderTargetsHorizontal, ...bloomPass.renderTargetsVertical]) {
+        target.texture.type = THREE.UnsignedByteType;
+    }
+}
 composer.addPass(bloomPass);
 
 const CinematicShader = {
@@ -581,11 +596,13 @@ const sgeo = new THREE.BufferGeometry();
 const spos = new Float32Array(SN*3), scol = new Float32Array(SN*3);
 // Star brightness is authored perceptually (sRGB-ish) and converted once to the linear
 // light the frame is composed in.
+// Seeded like the particles, so every load, saved image and test draws the same sky.
+const starRng = createLcg(0x2545f491);
 for (let i = 0; i < SN; i++) {
-    const r = 420 + Math.random()*700;
-    const th = Math.random()*Math.PI*2, ph = Math.acos(2*Math.random()-1);
+    const r = 420 + starRng.next()*700;
+    const th = starRng.next()*Math.PI*2, ph = Math.acos(2*starRng.next()-1);
     spos[i*3]=r*Math.sin(ph)*Math.cos(th); spos[i*3+1]=r*Math.sin(ph)*Math.sin(th); spos[i*3+2]=r*Math.cos(ph);
-    const b = 0.15 + Math.random()*0.85, st = Math.random();
+    const b = 0.15 + starRng.next()*0.85, st = starRng.next();
     let cr, cg, cb;
     if      (st < 0.3)  { cr = b*.6; cg = b*.7;  cb = b; }
     else if (st < 0.55) { cr = b;    cg = b*.85; cb = b*.6; }

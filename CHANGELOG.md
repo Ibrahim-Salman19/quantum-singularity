@@ -5,6 +5,7 @@
 ### The picture, rebuilt
 - **A black hole that bends light**: the disk, the stars and a new nebula backdrop go through one gravitational lens. The far side of the disk stands up over the shadow, a photon ring closes around it, and the side turning toward you is brighter.
 - **Shapes that match their names**: the lotus has petals, the tesseract has its 32 edges and 24 faces, the Clifford attractor is the iterated map, the Hopf fibration is made of linked circles, and the Lorenz butterfly is integrated instead of drawn from a formula that resembled it.
+- **The same sky every time**: stars come from a fixed seed, like the particles.
 - **Colour that survives density**: rendering is half-float and linear, each particle carries a fixed amount of light at any size, and the tone map keeps hue. The 8-bit targets of 6.0.0 stopped the white-out by clipping; this removes its cause.
 - **New palettes**: five authored ramps from cold to hot replace the hue-rotated ones. Changing palette fades from the colours on screen.
 - **The pointer winds the field into a vortex.** Before, it moved particles by 0.6 units at most, on a field about 200 across.
@@ -39,6 +40,7 @@
 - **A shared link opened in a tab that already shows the site was ignored.**
 - **Resizing the window while paused blanked the field.**
 - **Overlapping panels** on phones in landscape and at about 1024 px, where the status bar covered the control panel.
+- **Glow**: it is now equally wide at every pixel ratio, so a saved image matches the screen, and it also works on devices that cannot render to float buffers.
 - **GPU timer after a context loss**: the stats readout kept using timer objects from the lost context.
 - **Flaky exposure test**: it paused the fake clock 100 ms ahead, which failed when the machine was slower than that to answer.
 - **Slow hand tracking without a GPU**: on a software renderer (SwiftShader, llvmpipe, Microsoft Basic Render Driver), the MediaPipe "GPU" delegate is emulated on the CPU. Under SwiftShader its first inference took 24 s and later ones 2.6 s, against 5.7 s and 1.2 s for the CPU delegate. The recognizer now uses the CPU delegate there. A real GPU still tries the GPU delegate first.
@@ -46,7 +48,7 @@
 
 ### Added
 - **Pause, Copy link, Save image and Reset buttons** in the control panel. These were keyboard-only, so phones and tablets had no way to use them.
-- **Tests**: 41 unit tests and 34 browser tests covering the changes above, except the GPU timer, which needs real hardware. `exposure.spec.ts` now looks at all six shapes, at the parts of the black hole, at what the pointer does and at the fit on a phone.
+- **Tests**: 41 unit tests and 37 browser tests covering the changes above, except the GPU timer, which needs real hardware. `exposure.spec.ts` now looks at all six shapes, at the parts of the black hole, at what the pointer does and at the fit on a phone.
 - **Static audit**: 13 checks. It now recomputes the hashes of the vendored files, compares them with the npm release, checks that the script and stylesheet agree on the layout breakpoint, and checks that every spec file runs in CI.
 - **End-to-end hand test**: the fake camera shows a photo of a V sign, and the test requires a confirmed VICTORY. The camera test before it only checked the no-hand state.
 

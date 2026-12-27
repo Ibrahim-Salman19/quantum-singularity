@@ -52,9 +52,11 @@ export const NEBULA_BAKE_FRAGMENT_SHADER = /* glsl */`
         vec3 warp = vec3(fbm(q), fbm(q + 5.2), fbm(q + 9.7)) - 0.5;
         float cloud = fbm(q + warp * 2.6);
         float wisp = 1.0 - abs(2.0 * fbm(q * 2.2 + warp * 4.0) - 1.0);
-        float band = exp(-pow(dot(d, normalize(vec3(0.35, 0.86, 0.36))) * 2.1, 2.0));
+        // Multiplied out: this is negative over half the sky, and pow() of that is undefined.
+        float tilt = dot(d, normalize(vec3(0.35, 0.86, 0.36))) * 2.1;
+        float band = exp(-tilt * tilt);
         float density = smoothstep(0.40, 0.86, cloud + 0.16 * band) * (0.35 + 0.65 * band);
-        density *= 0.45 + 0.85 * pow(wisp, 3.0);
+        density *= 0.45 + 0.85 * wisp * wisp * wisp;
         fragColor = vec4(density, clamp(0.5 + warp.x * 2.2, 0.0, 1.0), 0.0, 1.0);
     }
 `;

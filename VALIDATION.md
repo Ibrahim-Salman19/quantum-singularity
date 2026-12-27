@@ -13,7 +13,7 @@ Every number in this report was produced by the commands shown. Performance figu
 | :--- | :--- | :--- |
 | Static audit | `npm run test:static` | 13 / 13 checks pass |
 | Unit | `npm run test:unit` | 179 / 179 pass; 99.90 % lines, 95.73 % branches, 100 % functions |
-| Browser | `npm run test:e2e` | 126 / 126 pass |
+| Browser | `npm run test:e2e` | 129 / 129 pass |
 
 CI (`.github/workflows/ci.yml`) runs the audit and the unit layer in parallel. Both gate two browser jobs: `test:fast` (logic, DOM, layout, loading, onboarding) and `test:gpu` (WebGL, controls, camera, audio, CSP, exposure). Together the jobs cover all 20 spec files, and the audit fails if a new one is left out.
 
@@ -66,7 +66,7 @@ Unit coverage measures the DOM-free modules. `src/main.js` (renderer, UI and dev
 
 ## 3. Browser tests
 
-126 Playwright tests across 20 files, on headless Chromium. The camera tests use Chromium's fake video device, and the WebGL tests use SwiftShader.
+129 Playwright tests across 20 files, on headless Chromium. The camera tests use Chromium's fake video device, and the WebGL tests use SwiftShader.
 
 | File | Tests | Covers |
 | :--- | ---: | :--- |
@@ -89,7 +89,7 @@ Unit coverage measures the DOM-free modules. `src/main.js` (renderer, UI and dev
 | `hand-gesture.spec.ts` | 1 | a photo of a V sign on the fake camera is recognised as VICTORY |
 | `shader-compile.spec.ts` | 1 | every shader compiles and links under WebGL 2 |
 | `csp.spec.ts` | 1 | the app boots under the exact production headers with zero `securitypolicyviolation` events |
-| `exposure.spec.ts` | 9 | each of the six shapes at the 110K tier: under 2 % near-white pixels, over 40 % dark, over 2 % lit, coloured rather than grey; the black hole has a dark shadow, a lensed arc above it and a brighter approaching side; the pointer moves the field; the shape fits across a phone |
+| `exposure.spec.ts` | 12 | each of the six shapes at the 110K tier: under 2 % near-white pixels, over 40 % dark, over 2 % lit, coloured rather than grey; the black hole has a dark shadow, a lensed arc above it and a brighter approaching side; the pointer moves the field; the shape fits across a phone; the same picture when GLSL's undefined cases return NaN; glow without float buffers; equal glow width at 1x and 2x |
 
 **Refactor parity (6.0.0).** The full suite was run on the original single-file app (`ae65666`) and on this branch on the same machine:
 - Original: 83 / 83 passed, 24.8 min.
@@ -134,6 +134,9 @@ Each is pinned by a test marked `REGRESSION` (unit) or by the browser test named
 | Share link resets topology | links without `t` always opened the first shape | `Number(null) === 0` passed the range check |
 | Docs 404 in production | every markdown link in `llms.txt` and the sitemap returned 404 | `.vercelignore` excluded `*.md` (caught by the deploy-set audit) |
 | Higher tiers washed out to white | every visitor above the minimal tier saw a flat white disk instead of the accretion structure | additive particles summed far past display white on half-float targets, and coverage grew with the particle count. First fixed with 8-bit targets, now with light-conserving sprites and a tone map that keeps hue; pinned by `exposure.spec.ts` |
+| White screen on strict graphics drivers | four of the six shapes would have been a white rectangle. Never released: it came with the HDR rebuild and was found before merging | `pow()` of a slightly negative number is undefined in GLSL. The renderers used here return 0, others may return NaN, and the bloom blur spreads one NaN over the frame. `exposure.spec.ts` now draws every shape with maths that returns NaN there and lets `sin` and `cos` overshoot |
+| No glow without float render targets | the glow was missing and every frame logged GL errors on devices that cannot render to float buffers | the bloom pass allocates half-float targets whatever the device can do |
+| Glow width depended on the screen | half as wide on a 2x screen, and saved images did not match the screen | the blurs were sized in device pixels |
 | The pointer did almost nothing | the main way to interact moved particles by 0.6 units at most, on a field about 200 across | the pull was divided by the squared distance to a point in space, which few particles are near; it is now a vortex along the line of sight, pinned by `exposure.spec.ts` |
 | Sliders made the field jump | after a minute, a small change of speed threw every particle somewhere else | positions were computed from time × speed instead of accumulating |
 | Dead page when a CDN stalled | no controls worked and nothing said why | Three.js came from a CDN and the page had no timeout; it is now vendored, and `boot.spec.ts` covers stalled and failed downloads |

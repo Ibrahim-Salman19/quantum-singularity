@@ -163,3 +163,130 @@ test('a tall screen steps back until the shape fits, and refits when turned', as
   await run(page, 2);
   expect(Math.abs((await radius()) - chosen)).toBeLessThan(5);
 });
+
+// GLSL leaves pow() of a negative number undefined and lets sin() and cos() be off by
+// about 2^-11, so they can pass 1. The software renderers used here return the friendly
+// answer; phones and laptops need not, and one NaN in an HDR frame is spread over the
+// screen by the bloom blur. This draws every shape with the unfriendly answers and
+// expects the same picture.
+const UNFRIENDLY_MATHS = `
+float qsNaN() { return uintBitsToFloat(0x7fc00000u); }
+float qsPow(float x, float y) { return x < 0.0 ? qsNaN() : pow(x, y); }
+vec2 qsPow(vec2 x, vec2 y) { return vec2(qsPow(x.x, y.x), qsPow(x.y, y.y)); }
+vec3 qsPow(vec3 x, vec3 y) { return vec3(qsPow(x.xy, y.xy), qsPow(x.z, y.z)); }
+vec4 qsPow(vec4 x, vec4 y) { return vec4(qsPow(x.xyz, y.xyz), qsPow(x.w, y.w)); }
+float qsSin(float x) { return sin(x) * 1.0005; }
+vec3 qsSin(vec3 x) { return sin(x) * 1.0005; }
+float qsCos(float x) { return cos(x) * 1.0005; }
+vec3 qsCos(vec3 x) { return cos(x) * 1.0005; }
+#define pow qsPow
+#define sin qsSin
+#define cos qsCos
+`;
+
+// Mean luminance over a 32 x 20 grid, for each shape in turn.
+async function gridPerShape(page) {
+  const grids: number[][] = [];
+  await run(page, 4);
+  for (let i = 0; i < NAMES.length; i++) {
+    if (i > 0) { await page.keyboard.press(String(i + 1)); await run(page, 2.4); }
+    grids.push(await page.evaluate(() => {
+      const src = document.querySelector('canvas.webgl-canvas') as HTMLCanvasElement;
+      const copy = document.createElement('canvas');
+      copy.width = 32; copy.height = 20;
+      const ctx = copy.getContext('2d')!;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(src, 0, 0, 32, 20);
+      const px = ctx.getImageData(0, 0, 32, 20).data;
+      return Array.from({ length: 640 }, (_, k) => (0.2126 * px[k * 4] + 0.7152 * px[k * 4 + 1] + 0.0722 * px[k * 4 + 2]) / 255);
+    }));
+  }
+  return grids;
+}
+
+test('REGRESSION: the picture does not depend on maths that GLSL leaves undefined', async ({ browser, baseURL }) => {
+  // One context each: a paused clock belongs to the context, not the page.
+  const draw = async (maths: string) => {
+    const context = await browser.newContext({ baseURL, viewport: { width: 640, height: 400 } });
+    const page = await context.newPage();
+    const errors: string[] = [];
+    page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()); });
+    await page.addInitScript((maths) => {
+      (window as any).__patched = 0;
+      if (!maths) return;
+      const shaderSource = WebGL2RenderingContext.prototype.shaderSource;
+      WebGL2RenderingContext.prototype.shaderSource = function (shader, source) {
+        const anchor = 'precision highp int;';
+        const at = source.indexOf(anchor);
+        if (at >= 0) (window as any).__patched++;
+        return shaderSource.call(this, shader, at < 0 ? source : source.slice(0, at + anchor.length) + maths + source.slice(at + anchor.length));
+      };
+    }, maths);
+    await boot(page, '/?quality=low');
+    const grids = await gridPerShape(page);
+    const patched = await page.evaluate(() => (window as any).__patched);
+    await context.close();
+    return { grids, patched, errors };
+  };
+  const { grids: friendly } = await draw('');
+  const { grids: unfriendly, patched, errors } = await draw(UNFRIENDLY_MATHS);
+  expect(patched, 'shaders drawn with the unfriendly maths').toBeGreaterThan(6);
+  expect(errors).toEqual([]);
+
+  NAMES.forEach((name, i) => {
+    const worst = Math.max(...friendly[i].map((y, k) => Math.abs(y - unfriendly[i][k])));
+    const mean = friendly[i].reduce((sum, y, k) => sum + Math.abs(y - unfriendly[i][k]), 0) / 640;
+    console.log(`maths ${name}: mean difference ${mean.toFixed(4)}, worst cell ${worst.toFixed(3)}`);
+    expect.soft(mean, `${name}: mean difference`).toBeLessThan(0.01);
+    expect.soft(worst, `${name}: worst cell`).toBeLessThan(0.12);
+  });
+});
+
+test('REGRESSION: a device that cannot render to float buffers still gets the glow, without GL errors', async ({ page }) => {
+  await page.addInitScript(() => {
+    const getExtension = WebGL2RenderingContext.prototype.getExtension;
+    WebGL2RenderingContext.prototype.getExtension = function (this: WebGL2RenderingContext, name: string) {
+      return /color_buffer/.test(name) ? null : (getExtension as any).call(this, name);
+    } as any;
+  });
+  const complaints: string[] = [];
+  page.on('console', (message) => {
+    if (/INVALID_|incomplete/i.test(message.text())) complaints.push(message.text());
+  });
+  await boot(page, '/?quality=low&bloom=0');
+  await run(page, 4);
+  const plain = await measure(page);
+  await page.evaluate(() => {
+    const slider = document.getElementById('bloom') as HTMLInputElement;
+    slider.value = slider.max;
+    slider.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await run(page, 1.2);
+  const glowing = await measure(page);
+  console.log(`8-bit lit share: ${plain.lit.toFixed(3)} without glow, ${glowing.lit.toFixed(3)} with it`);
+  expect(complaints).toEqual([]);
+  expect(glowing.lit, 'glow spreads light').toBeGreaterThan(plain.lit * 1.05);
+  expect(glowing.white, 'and does not burn out').toBeLessThan(0.05);
+});
+
+test('REGRESSION: the glow is as wide on a dense screen as on a plain one', async ({ browser, baseURL }) => {
+  // The blurs work in texels. Sized in device pixels, a 2x screen got half the glow width
+  // for four times the work, and "Save image" (always 2x) did not match the screen.
+  const draw = async (deviceScaleFactor: number) => {
+    const context = await browser.newContext({ baseURL, deviceScaleFactor, viewport: { width: 640, height: 400 } });
+    const page = await context.newPage();
+    await boot(page, '/?quality=high&bloom=2.5');
+    await run(page, 4);
+    const width = await page.evaluate(() => (document.querySelector('canvas.webgl-canvas') as HTMLCanvasElement).width);
+    // Just inside the shadow only the glow of the ring lights the picture.
+    const { discs } = await measure(page, [{ x: 0.5, y: 0.455, r: 0.05 }]);
+    await context.close();
+    return { width, glow: discs[0] };
+  };
+  const plain = await draw(1), dense = await draw(2);
+  console.log(`glow in the shadow: ${plain.glow.toFixed(4)} at 1x (${plain.width} px), ${dense.glow.toFixed(4)} at 2x (${dense.width} px)`);
+  // Not exactly twice: the governor may already have lowered the resolution.
+  expect(dense.width, 'really drawn at a higher resolution').toBeGreaterThan(plain.width * 1.4);
+  expect(dense.glow / plain.glow).toBeGreaterThan(0.85);
+  expect(dense.glow / plain.glow).toBeLessThan(1.15);
+});

@@ -17,8 +17,14 @@ export const BRIGHT_PASS_FRAGMENT_SHADER = /* glsl */`
         uniform sampler2D tDiffuse;
         uniform float luminosityThreshold;
         varying vec2 vUv;
+        // An infinite value would spread over the screen.
+        vec3 source(vec2 offset) { return min(texture2D(tDiffuse, vUv + offset).rgb, 4096.0); }
         void main() {
-            vec3 c = texture2D(tDiffuse, vUv).rgb;
+            // On a dense screen this target is up to four times smaller than the frame each
+            // way. Four taps cover every pixel in between, so sparks do not flicker in and
+            // out of the glow; at 1x the taps coincide.
+            vec2 o = max(0.5 * vec2(dFdx(vUv.x), dFdy(vUv.y)) - 1.0 / vec2(textureSize(tDiffuse, 0)), 0.0);
+            vec3 c = 0.25 * (source(o) + source(-o) + source(vec2(o.x, -o.y)) + source(vec2(-o.x, o.y)));
             float peak = max(c.r, max(c.g, c.b));
             float over = max(peak - luminosityThreshold, 0.0);
             gl_FragColor = vec4(c / max(peak, 1e-4) * over / (1.0 + over * 0.30), 1.0);

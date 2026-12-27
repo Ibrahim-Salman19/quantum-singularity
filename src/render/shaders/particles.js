@@ -11,6 +11,11 @@
  * dimmed by how far it is stretched, so brightness means density at every resolution,
  * zoom level and particle budget.
  *
+ * Every value here ends up in an HDR buffer that the bloom pass blurs, so a single NaN
+ * would cover the screen. GLSL leaves pow() of a negative number undefined, and sin() and
+ * cos() may overshoot 1 by a little: use wave() below, never 0.5 + 0.5 * cos(x) inside a
+ * pow(). tests/exposure.spec.ts draws every shape with maths that loose.
+ *
  * @module render/shaders/particles
  */
 import { LENS_GLSL } from './lens.js';
@@ -77,6 +82,13 @@ export const PARTICLE_VERTEX_SHADER = /* glsl */`
         );
     }
 
+    // 0..1 cosine wave that is never below 0, whatever the precision of cos().
+    float wave(float x) { return max(0.0, 0.5 + 0.5 * cos(x)); }
+
+    // Picks one component without indexing a vector by a variable, which some mobile
+    // drivers get wrong when it is written to.
+    vec4 axisMask(int axis) { return vec4(equal(ivec4(0, 1, 2, 3), ivec4(axis))); }
+
     float spinAngle() { return uTime * 0.12 + 2.6; }
     mat2 rot(float a) { float c = cos(a), s = sin(a); return mat2(c, s, -s, c); }
 
@@ -96,8 +108,8 @@ export const PARTICLE_VERTEX_SHADER = /* glsl */`
             b.p = vec3(c.x, up * h, c.y) * uScale;
             b.v = vec3(-sin(strand) * w, up * 0.6, cos(strand) * w) * uScale * 0.06;
             // Material leaves in pulses, so the jet carries knots of light outward.
-            float knots = 0.55 + 0.75 * pow(0.5 + 0.5 * sin(s * 34.0 - uTime * 3.4), 3.0);
-            b.heat = 0.10 + 0.55 * pow(1.0 - s, 2.0);
+            float knots = 0.55 + 0.75 * pow(wave(s * 34.0 - uTime * 3.4 - 0.5 * PI), 3.0);
+            b.heat = 0.10 + 0.55 * (1.0 - s) * (1.0 - s);
             b.lum = pow(1.0 - s, 1.6) * knots * 1.5 * min(uJetPower * 1.6, 1.8) * (1.0 + uAudioBass);
             b.size = 0.85 + 0.5 * s;
             b.beta = 0.0;
@@ -113,7 +125,7 @@ export const PARTICLE_VERTEX_SHADER = /* glsl */`
         b.v = vec3(-sin(th), 0.0, cos(th)) * uScale * x * 0.035;
         // Spiral density wave: a pattern the gas moves through, not a mark it carries, so
         // it never winds up however long the field has been running.
-        float arm = 0.5 + 0.5 * cos(2.0 * th + 6.2 * log(x) - uTime * 0.55);
+        float arm = wave(2.0 * th + 6.2 * log(x) - uTime * 0.55);
         float ring = 0.62 + 0.38 * sin(x * 17.0 + 2.6 * sin(x * 4.1) + 1.4 * sin(x * 9.7));
         float edge = smoothstep(1.20, 1.42, x) * smoothstep(5.5, 3.2, x);
         b.heat = 1.04 * pow(1.24 / x, 0.98) - 0.07 + 0.10 * (arm - 0.5);
@@ -146,11 +158,11 @@ export const PARTICLE_VERTEX_SHADER = /* glsl */`
         if (r.z > 0.93) {
             // Ripples spreading on the water the flower floats on.
             float R = 0.6 + 4.4 * sqrt(r.x), a = r.y * TAU;
-            float wave = 0.5 + 0.5 * cos(R * 9.0 - uTime * 2.0);
-            b.p = vec3(R * cos(a), -0.98 + 0.03 * wave, R * sin(a)) * uScale;
+            float crest = wave(R * 9.0 - uTime * 2.0);
+            b.p = vec3(R * cos(a), -0.98 + 0.03 * crest, R * sin(a)) * uScale;
             b.v = vec3(-sin(a), 0.0, cos(a)) * uScale * 0.07;
-            b.heat = 0.06 + 0.16 * wave;
-            b.lum = pow(wave, 5.0) * smoothstep(5.0, 1.6, R) * 2.0;
+            b.heat = 0.06 + 0.16 * crest;
+            b.lum = pow(crest, 5.0) * smoothstep(5.0, 1.6, R) * 2.0;
             b.size = 1.0;
             return b;
         }
@@ -173,7 +185,7 @@ export const PARTICLE_VERTEX_SHADER = /* glsl */`
         float a = open - bend * 0.5 * u;
         float along = len * u;
         float R = sin(a) * along + 0.10, y = cos(a) * along;
-        float width = len * 0.40 * pow(sin(PI * pow(u, 0.80)), 0.72) * (1.0 - 0.18 * u);
+        float width = len * 0.40 * pow(max(sin(PI * pow(u, 0.80)), 0.0), 0.72) * (1.0 - 0.18 * u);
         float cup = 0.62 * width * v * v;                              // edges fold up toward the heart
         vec2  radial = vec2(R - cup * cos(a), y + cup * sin(a) - 0.80);
         float side = width * v;
@@ -200,15 +212,15 @@ export const PARTICLE_VERTEX_SHADER = /* glsl */`
         b.size = 1.0;
         if (kind < 0.62) {                              // edges, with light running along them
             float s = fract(n + uTime * 0.045 * (corner.x * corner.y));
-            p[axis] = s * 2.0 - 1.0;
-            dir[axis] = 1.0;
-            float pulse = pow(0.5 + 0.5 * cos(TAU * (s * 2.0 - uTime * 0.16) + corner.z), 6.0);
+            dir = axisMask(axis);
+            p = mix(p, vec4(s * 2.0 - 1.0), dir);
+            float pulse = pow(wave(TAU * (s * 2.0 - uTime * 0.16) + corner.z), 6.0);
             b.lum = 0.75 + 1.9 * pulse;
         } else if (kind < 0.94) {                       // faces, drawn as a fine lattice
             int other = (axis + 1 + int(r.y * 3.0)) & 3;
-            p[axis] = n * 2.0 - 1.0;
-            p[other] = (floor(q.z * 9.0) + 0.5) / 4.5 - 1.0;
-            dir[axis] = 1.0;
+            dir = axisMask(axis);
+            p = mix(p, vec4(n * 2.0 - 1.0), dir);
+            p = mix(p, vec4((floor(q.z * 9.0) + 0.5) / 4.5 - 1.0), axisMask(other));
             b.lum = 0.26;
         } else {                                        // vertices
             b.lum = 1.7;
@@ -279,7 +291,7 @@ export const PARTICLE_VERTEX_SHADER = /* glsl */`
         b.p = (vec3(s.x, s.z, s.y) * k * 1.34 + vec3(g, g.x * g.y) * (0.008 + 0.02 * uChaos)) * uScale;
         b.v = (vec3(t.x, t.z, t.y) + vec3(s.x, s.z, s.y) * k * 0.86 * t.w) * k * uScale * 0.06;
         b.heat = 0.06 + 0.90 * abs(fract(phi + 0.13 * torus + uTime * 0.02) * 2.0 - 1.0);
-        float glide = pow(0.5 + 0.5 * cos(u * 2.0 - uTime * 1.3 + phi * TAU * 3.0), 4.0);
+        float glide = pow(wave(u * 2.0 - uTime * 1.3 + phi * TAU * 3.0), 4.0);
         b.lum = mix(0.36 + 0.90 * glide, 0.13, sheen);
         b.size = 1.0;
         b.beta = 0.0;
@@ -354,7 +366,8 @@ export const PARTICLE_VERTEX_SHADER = /* glsl */`
         float churn = uChaos * (1.0 + uAudioTreble * 0.9);
         vec3 flow = curl(pos / uScale * 1.15 + 3.1, uTime * 0.7);
         pos += flow * uScale * (0.085 * churn + 0.55 * stray);
-        pos += curl(pos / uScale * 3.4, uTime * 1.1) * uScale * 0.028 * churn * churn;
+        // Finer eddies. Below this they move a particle by less than a pixel.
+        if (churn > 0.25) pos += curl(pos / uScale * 3.4, uTime * 1.1) * uScale * 0.028 * churn * churn;
         pos *= 1.0 + uAudioBass * 0.09;
         // A beat sends a shell outward through the shape: the pulse decays from 1 to 0, so
         // what is left of it says how far the shell has travelled.
@@ -404,7 +417,7 @@ export const PARTICLE_VERTEX_SHADER = /* glsl */`
 
         // Relativistic beaming: gas coming toward the camera is brighter and hotter.
         if (b.beta > 0.0) {
-            float toward = dot(normalize(vel), -normalize(mv));
+            float toward = dot(vel, -mv) / max(length(vel) * length(mv), 1e-6);
             float doppler = sqrt(1.0 - b.beta * b.beta) / (1.0 - b.beta * toward);
             b.lum *= pow(doppler, 3.0);
             b.heat += 0.22 * (doppler - 1.0);
@@ -438,6 +451,7 @@ export const PARTICLE_VERTEX_SHADER = /* glsl */`
         float ember = step(0.984, e.y);
         float light = b.lum * magnified * spark * shrink * shrink * drawn / major;
         light *= (1.0 + 3.5 * ember) * (1.0 + uAudioPulse * 0.30 + uAudioTreble * 0.15);
+        light = light > 0.0 && light < 1e4 ? light : 0.0;     // false for NaN too
         vLight = ramp(b.heat) * light * 1.17;     // what the sprite's window takes away
         vSprite = vec4(stretch > 0.01 ? streak / stretch : vec2(1.0, 0.0), 1.0, major / drawn);
 
