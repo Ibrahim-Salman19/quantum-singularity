@@ -7,6 +7,7 @@ async function boot(page) {
   });
   await page.goto('/?quality=minimal');
   await page.waitForFunction(() => (window as any).__qsReady === true, null, { timeout: 45000 });
+  await page.waitForFunction(() => document.body.dataset.stage === 'live', null, { timeout: 20000 });
 }
 
 // Exactly one way to the controls: the panel itself, or the button that opens it.
@@ -17,13 +18,14 @@ async function expectControlsReachable(page, compact: boolean) {
 
 // Panels that are on screen together must not cover each other or leave the screen.
 async function overlaps(page) {
+  await page.keyboard.press('Shift'); // keeps the panels from stepping back mid-check
   await page.waitForTimeout(350); // drawer transition
   return page.evaluate(() => {
     const boxes = ['#info', '#mobile-toggle-btn', '#controls', '#nui', '#bottom-hud'].map((selector) => {
       const element = document.querySelector(selector);
       return { selector, element, rect: element.getBoundingClientRect(), shown: element.checkVisibility({ visibilityProperty: true, opacityProperty: true }) };
     }).filter((box) => box.shown && box.rect.height > 0);
-    const problems = [];
+    const problems = boxes.length < 3 ? [`only ${boxes.map((box) => box.selector)} on screen`] : [];
     for (const { selector, rect } of boxes) {
       if (rect.left < -1 || rect.top < -1 || rect.right > innerWidth + 1 || rect.bottom > innerHeight + 1) problems.push(`${selector} leaves the screen`);
     }

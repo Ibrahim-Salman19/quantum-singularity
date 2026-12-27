@@ -9,6 +9,7 @@
 import { clamp, clamp01, lerp, smooth01, approach, OneEuroFilter, createLcg } from './core/math.js';
 import { computeQualityProfile, parseQualityOverride, pointSizeCompensation } from './core/device-profile.js';
 import { createShapeMorph } from './core/shape-morph.js';
+import { createStage } from './core/stage.js';
 import { createQualityGovernor } from './core/quality-governor.js';
 import { GESTURE_LABELS, geometryGestureScores, mediaPipeGestureScores, fuseGestureScores } from './gesture/classifier.js';
 import { createGestureStateMachine, GESTURE_THRESHOLDS } from './gesture/state-machine.js';
@@ -272,6 +273,7 @@ function scheduleIntro(delayMs) {
         if (isDismissed || isGuideOpen || isEngOpen) return;
         introVisible = true;
         introCard.hidden = false;
+        document.body.classList.add('greeting');
         requestAnimationFrame(() => requestAnimationFrame(() => introCard.classList.add('visible')));
     }, delayMs);
 }
@@ -284,11 +286,17 @@ function dismissIntro() {
     }
     if (!introVisible) return;
     introVisible = false;
+    document.body.classList.remove('greeting');
     const hadFocus = introCard.contains(document.activeElement);
     introCard.classList.remove('visible');
     setTimeout(() => { if (!introVisible) introCard.hidden = true; }, 520);
     if (hadFocus) helpBtn?.focus();
 }
+
+// Reaching for the controls or turning the view is an answer to the card too.
+const answerIntro = () => { if (introVisible) dismissIntro(); };
+controlsPanel.addEventListener('click', answerIntro);
+controlsPanel.addEventListener('input', answerIntro);
 
 document.getElementById('intro-camera').addEventListener('click', () => {
     dismissIntro();
@@ -903,12 +911,16 @@ function releasePointer() {
 renderer.domElement.addEventListener('pointermove', (e) => {
     if (e.pointerType === 'mouse' || e.buttons) handlePointerOrTouch(e.clientX, e.clientY);
 }, { passive: true });
+let pressX = 0, pressY = 0;
 renderer.domElement.addEventListener('pointerdown', (e) => {
+    pressX = e.clientX; pressY = e.clientY;
     handlePointerOrTouch(e.clientX, e.clientY);
 }, { passive: true });
+renderer.domElement.addEventListener('wheel', answerIntro, { passive: true });
 renderer.domElement.addEventListener('pointerleave', releasePointer, { passive: true });
 renderer.domElement.addEventListener('pointercancel', releasePointer, { passive: true });
 renderer.domElement.addEventListener('pointerup', (e) => {
+    if (Math.hypot(e.clientX - pressX, e.clientY - pressY) > 24) answerIntro();
     if (e.pointerType !== 'mouse') releasePointer();
 }, { passive: true });
 renderer.domElement.addEventListener('dblclick', () => {
@@ -1868,6 +1880,39 @@ focusBtn?.addEventListener('click', () => setFocusMode(!focusMode));
 focusExitBtn?.addEventListener('click', () => setFocusMode(false));
 
 let userPaused = false;
+
+// ═══════════════════════════════════════════
+// STAGE: the interface waits for the opening, and steps back when nobody is using it
+// ═══════════════════════════════════════════
+const stage = createStage({ opening: !reducedMotionQuery.matches, idle: !reducedMotionQuery.matches });
+let shownStage = null;
+function showStage(phase) {
+    if (phase === shownStage) return;
+    shownStage = phase;
+    document.body.dataset.stage = phase;    // styles.css does the rest
+}
+showStage(stage.phase);
+
+let lastPointerX = -1, lastPointerY = -1, lastPointerIsMouse = matchMedia('(hover: hover)').matches;
+function panelsInUse() {
+    if (isGuideOpen || isEngOpen || introVisible || statsMode || userPaused || controlsOpenOnMobile()) return true;
+    if (lastPointerIsMouse && document.querySelector(':is(#info, #controls, #nui, #bottom-hud):hover')) return true;
+    return Boolean(document.querySelector(':is(#ui, #nui, #bottom-hud) :focus-visible'));
+}
+function onStageInput(e) {
+    if (e.type === 'pointermove' || e.type === 'pointerdown') {
+        // Browsers also send a move when something changes under a mouse that lies still.
+        if (e.type === 'pointermove' && e.clientX === lastPointerX && e.clientY === lastPointerY) return;
+        lastPointerX = e.clientX; lastPointerY = e.clientY;
+        lastPointerIsMouse = e.pointerType === 'mouse';
+        document.body.classList.toggle('touching', !lastPointerIsMouse);
+    }
+    showStage(stage.input(performance.now(), e.type !== 'pointermove'));
+}
+for (const type of ['pointermove', 'pointerdown', 'wheel', 'keydown', 'focusin']) {
+    window.addEventListener(type, onStageInput, { capture: true, passive: true });
+}
+document.body.classList.toggle('touching', !lastPointerIsMouse);
 let contextPaused = false;
 const pauseBtn = document.getElementById('pause-btn');
 
@@ -1978,6 +2023,7 @@ window.addEventListener('keydown', (e) => {
     const onButton = target instanceof HTMLElement && target.matches('button, [role=button]');
     if (onButton && (key === ' ' || key === 'enter')) return;
 
+    if (key >= '1' && key <= '6') answerIntro();
     switch (key) {
         case 'h':      isGuideOpen ? closeGuide() : openGuide(); e.preventDefault(); break;
         case 'b':      isEngOpen ? closeEng() : openEng(); e.preventDefault(); break;
@@ -2173,6 +2219,7 @@ function animate(now = performance.now()) {
     const dt = Math.min(Math.max(elapsedMs / 1000, 0), 0.05);
     lastFrameNow = now;
     if (contextPaused || document.hidden) return;
+    showStage(stage.tick(now, panelsInUse));
     // Paused means the field's clock stops. Frames are still drawn while the visitor
     // is doing something, so a frozen field can be turned, zoomed and recoloured.
     if (userPaused && now > pausedAwakeUntil) return;
@@ -2490,8 +2537,8 @@ document.body.dataset.qsReady = 'true';
     const banner = document.getElementById('fatal-banner');
     if (banner.dataset.notice === 'boot') banner.classList.remove('visible');
 }
-// Let the field settle in (intro camera move, first bloom) before greeting.
-scheduleIntro(1400);
+// Greet once the opening has played and the panels are in.
+scheduleIntro(reducedMotionQuery.matches ? 1400 : 3600);
 
 // Test-only surface for the gesture recognition pipeline.
 //

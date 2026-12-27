@@ -13,6 +13,7 @@
 - **Beats send a wave** outward through the shape, inside the same limit of three a second.
 - **Shapes fit a phone held upright**: the camera steps back on tall screens.
 - **Smaller vision panel** until the camera is on.
+- **The interface makes room**: the page opens with the title alone over the forming field, and the panels fade out after seven seconds without input. Any movement brings them back. The welcome card is shorter and takes the status bar's place.
 - **README loop, screenshot and sharing card** show the new picture. `scripts/capture-media.mjs` now makes the card too.
 
 ### Changed
@@ -45,7 +46,7 @@
 
 ### Added
 - **Pause, Copy link, Save image and Reset buttons** in the control panel. These were keyboard-only, so phones and tablets had no way to use them.
-- **Tests**: 35 unit tests and 30 browser tests covering the changes above, except the GPU timer, which needs real hardware. `exposure.spec.ts` now looks at all six shapes, at the parts of the black hole, at what the pointer does and at the fit on a phone.
+- **Tests**: 41 unit tests and 34 browser tests covering the changes above, except the GPU timer, which needs real hardware. `exposure.spec.ts` now looks at all six shapes, at the parts of the black hole, at what the pointer does and at the fit on a phone.
 - **Static audit**: 13 checks. It now recomputes the hashes of the vendored files, compares them with the npm release, checks that the script and stylesheet agree on the layout breakpoint, and checks that every spec file runs in CI.
 - **End-to-end hand test**: the fake camera shows a photo of a V sign, and the test requires a confirmed VICTORY. The camera test before it only checked the no-hand state.
 

@@ -12,8 +12,8 @@ Every number in this report was produced by the commands shown. Performance figu
 | Layer | Command | Result |
 | :--- | :--- | :--- |
 | Static audit | `npm run test:static` | 13 / 13 checks pass |
-| Unit | `npm run test:unit` | 173 / 173 pass; 99.89 % lines, 95.48 % branches, 100 % functions |
-| Browser | `npm run test:e2e` | 122 / 122 pass |
+| Unit | `npm run test:unit` | 179 / 179 pass; 99.90 % lines, 95.73 % branches, 100 % functions |
+| Browser | `npm run test:e2e` | 126 / 126 pass |
 
 CI (`.github/workflows/ci.yml`) runs the audit and the unit layer in parallel. Both gate two browser jobs: `test:fast` (logic, DOM, layout, loading, onboarding) and `test:gpu` (WebGL, controls, camera, audio, CSP, exposure). Together the jobs cover all 20 spec files, and the audit fails if a new one is left out.
 
@@ -52,12 +52,13 @@ CI (`.github/workflows/ci.yml`) runs the audit and the unit layer in parallel. B
 | `core/math.js` | 100.00 | 96.30 | 100.00 |
 | `core/quality-governor.js` | 100.00 | 98.04 | 100.00 |
 | `core/shape-morph.js` | 100.00 | 95.65 | 100.00 |
+| `core/stage.js` | 100.00 | 100.00 | 100.00 |
 | `gesture/classifier.js` | 99.26 | 88.61 | 100.00 |
 | `gesture/state-machine.js` | 100.00 | 95.00 | 100.00 |
 | `render/lorenz.js` | 100.00 | 100.00 | 100.00 |
 | `render/palettes.js` | 100.00 | 100.00 | 100.00 |
 | `state/share-link.js` | 100.00 | 100.00 | 100.00 |
-| **All logic modules** | **99.89** | **95.48** | **100.00** |
+| **All logic modules** | **99.90** | **95.73** | **100.00** |
 
 Unit coverage measures the DOM-free modules. `src/main.js` (renderer, UI and device lifecycles) and the GLSL are exercised by the browser layer instead.
 
@@ -65,7 +66,7 @@ Unit coverage measures the DOM-free modules. `src/main.js` (renderer, UI and dev
 
 ## 3. Browser tests
 
-122 Playwright tests across 20 files, on headless Chromium. The camera tests use Chromium's fake video device, and the WebGL tests use SwiftShader.
+126 Playwright tests across 20 files, on headless Chromium. The camera tests use Chromium's fake video device, and the WebGL tests use SwiftShader.
 
 | File | Tests | Covers |
 | :--- | ---: | :--- |
@@ -75,7 +76,7 @@ Unit coverage measures the DOM-free modules. `src/main.js` (renderer, UI and dev
 | `controls.spec.ts` | 8 | zoom that stays where it was put, shortcuts after a slider was used, action buttons, pause and redraw, saved pictures, reduced motion |
 | `url-state.spec.ts` | 8 | share-link round trip, clamping, `C` to copy, a blocked clipboard, a link opened in a tab that already shows the site, malformed hashes |
 | `gesture-state.spec.ts` | 6 | status badges and camera-toggle state |
-| `onboarding.spec.ts` | 6 | welcome card appears without taking focus; each choice dismisses it for good; returning visitors are not greeted |
+| `onboarding.spec.ts` | 10 | the field opens before the panels; they step back when idle and return at the first move or key, never under reduced motion; the welcome card appears without taking focus, each choice or turning the view dismisses it for good, and returning visitors are not greeted |
 | `topologies.spec.ts` | 6 | six topologies, morph tweens, UI sync, keys `1`-`6` |
 | `audio-bands-4.spec.ts` | 5 | four-band split, clamping, zero-allocation output |
 | `dom.spec.ts` | 5 | header, HUD, presets, palettes, guide |
@@ -106,6 +107,17 @@ The seven new tests are the onboarding and CSP specs.
 | Lensed arc above it | 0.417 | over three times the shadow |
 | Disk, side turning away | 0.369 | |
 | Disk, side turning toward the viewer | 0.750 | over 1.15 times the side turning away |
+
+### Other browser engines
+
+Checked by hand on 2026-12-27, not in CI. Both ran on a virtual display with Mesa's software driver (llvmpipe), so their shaders went through a different compiler from the one CI uses.
+
+| Engine | Result |
+| :--- | :--- |
+| Firefox 162.0.2 (Linux) | starts without errors; all six shapes, the pointer and the stage work; the 110K tier matches Chromium by eye |
+| WebKitGTK 2.52.6 (Linux; Safari's engine, not Safari itself) | the same, except that the pointer was not tried |
+
+Camera, microphone and speed on a real GPU were not checked in either.
 
 ---
 

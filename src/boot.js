@@ -12,6 +12,8 @@ function showBootNotice(text) {
     banner.textContent = text;
     banner.dataset.notice = 'boot';
     banner.classList.add('visible');
+    // Nothing is going to open, so stop holding the panels back for it.
+    document.body.dataset.stage = 'live';
 }
 
 setTimeout(() => showBootNotice('Still loading. If the field does not appear soon, check your connection and reload the page.'), SLOW_LOAD_MS);

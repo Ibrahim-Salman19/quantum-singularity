@@ -32,7 +32,7 @@ test.describe('First-run onboarding', () => {
     await expect(page.locator('#intro-card')).toBeHidden();
     await page.reload();
     await page.waitForFunction(() => window.__qsReady === true, { timeout: 45000 });
-    await page.waitForTimeout(2200);
+    await page.waitForTimeout(5000);
     await expect(page.locator('#intro-card')).toBeHidden();
   });
 
@@ -55,9 +55,63 @@ test.describe('First-run onboarding', () => {
     await page.addInitScript((key) => { try { localStorage.setItem(key, '1'); } catch (e) {} }, KEY);
     await page.goto('/');
     await page.waitForFunction(() => window.__qsReady === true, { timeout: 45000 });
-    await page.waitForTimeout(2200);
+    await page.waitForTimeout(5000);
     await expect(page.locator('#intro-card')).toBeHidden();
     await expect(page.locator('#guide-overlay')).not.toHaveClass(/visible/);
+  });
+
+  test('the field opens alone, and the panels follow', async ({ page }) => {
+    await page.addInitScript((key) => { try { localStorage.setItem(key, '1'); } catch (e) {} }, KEY);
+    await page.goto('/');
+    await expect(page.locator('body')).toHaveAttribute('data-stage', 'opening');
+    await expect(page.locator('#controls')).toHaveCSS('opacity', '0');
+    await expect(page.locator('h1')).toHaveCSS('opacity', '1');
+    await expect(page.locator('body')).toHaveAttribute('data-stage', 'live', { timeout: 45000 });
+    await expect(page.locator('#controls')).toHaveCSS('opacity', '1');
+  });
+
+  test('the panels step back when nobody is there, and return at the first move', async ({ page }) => {
+    test.setTimeout(120000);
+    await page.addInitScript((key) => { try { localStorage.setItem(key, '1'); } catch (e) {} }, KEY);
+    await page.goto('/');
+    const body = page.locator('body');
+    // A mouse resting on a panel is someone reading it.
+    await page.waitForFunction(() => window.__qsReady === true, { timeout: 45000 });
+    await page.locator('#controls').hover();
+    await page.waitForTimeout(9000);
+    await expect(body).toHaveAttribute('data-stage', 'live');
+    await page.mouse.move(640, 300);
+    await expect(body).toHaveAttribute('data-stage', 'idle', { timeout: 20000 });
+    await expect(page.locator('#ui')).toHaveCSS('opacity', '0');
+    await expect(page.locator('#bottom-hud')).toHaveCSS('opacity', '0');
+    await page.mouse.move(660, 310);
+    await expect(body).toHaveAttribute('data-stage', 'live');
+    await expect(page.locator('#ui')).toHaveCSS('opacity', '1');
+    // The keyboard counts as someone too.
+    await expect(body).toHaveAttribute('data-stage', 'idle', { timeout: 20000 });
+    await page.keyboard.press('Tab');
+    await expect(body).toHaveAttribute('data-stage', 'live');
+  });
+
+  test('nothing hides or waits under reduced motion', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.addInitScript((key) => { try { localStorage.setItem(key, '1'); } catch (e) {} }, KEY);
+    await page.goto('/');
+    await page.waitForFunction(() => window.__qsReady === true, { timeout: 45000 });
+    await expect(page.locator('body')).toHaveAttribute('data-stage', 'live');
+    await page.waitForTimeout(9000);
+    await expect(page.locator('body')).toHaveAttribute('data-stage', 'live');
+  });
+
+  test('turning the view answers the card', async ({ page }) => {
+    await firstVisit(page);
+    await expect(page.locator('#intro-card')).toBeVisible({ timeout: 15000 });
+    await page.mouse.move(700, 250);
+    await page.mouse.down();
+    await page.mouse.move(800, 280, { steps: 4 });
+    await page.mouse.up();
+    await expect(page.locator('#intro-card')).toBeHidden();
+    await expect(page.locator('#bottom-hud')).toBeVisible();
   });
 
   test('the guide lists every topology shortcut', async ({ page }) => {

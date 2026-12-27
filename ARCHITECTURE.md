@@ -30,6 +30,7 @@ flowchart TB
 | `src/core/device-profile.js` | `classifyGPU`, `pickTier`, `computeQualityProfile`, `parseQualityOverride` | none |
 | `src/core/quality-governor.js` | `createQualityGovernor`: turns frame times into quality steps | none |
 | `src/core/shape-morph.js` | `createShapeMorph`: which two shapes are blended, and by how much | none |
+| `src/core/stage.js` | `createStage`: when the panels wait for the opening, show, and step back | none |
 | `src/gesture/classifier.js` | `geometryGestureScores`, `mediaPipeGestureScores`, `fuseGestureScores` | `core/math` |
 | `src/gesture/state-machine.js` | `createGestureStateMachine`, `GESTURE_THRESHOLDS` | `core/math` |
 | `src/audio/dsp.js` | `computeAudioBandBins`, `computeAudioBands`, `detectAudioOnset` | `core/math` |
@@ -126,7 +127,8 @@ At runtime a governor (`core/quality-governor.js`) compares the measured frame r
 
 ## 5. Interface
 
-- **First run**: the field is shown first. A non-modal welcome card offers the two ways in ("Enable hand control" and "Explore with mouse") plus a link to the full guide. It never takes focus, and any choice, `Esc`, `H` or the camera button dismisses it for good.
+- **Stage** (`core/stage.js`): the page opens with the title over the forming field; the panels fade in after 2.2 s, or at the first press or key. After 7 s without input they fade out, and any movement brings them back. They stay while a dialog, the welcome card, the drawer or the statistics are open, while the field is paused, while the mouse rests on one, and while keyboard focus is inside. The vision panel also stays while the camera is on. The phase is a `data-stage` attribute on `<body>` and CSS does the rest. Both retreats are off under `prefers-reduced-motion`.
+- **First run**: the field is shown first. A non-modal welcome card takes the status bar's place and offers the two ways in ("Enable hand control" and "Explore with mouse") plus a link to the full guide. It never takes focus, and any choice, `Esc`, `H`, the camera button, the controls, a shape key, or turning or zooming the view dismisses it for good.
 - **Guide (`H`) and Build notes (`B`)**: modal dialogs with a shared focus trap, an `inert` background, mutual exclusion and focus restoration.
 - **Stats (`P`)**: `GPUTimer` wraps `EXT_disjoint_timer_query_webgl2` with two-deep pipelined queries, so a result is never awaited synchronously. `renderer.info.autoReset` is disabled and reset once per frame, so the draw-call count covers every composer pass.
 - **Compact layout**: at `(max-width: 768px), (max-height: 480px)` the control panel becomes a drawer. `main.js` and `styles.css` use the same query, and the static audit checks that they do.
@@ -154,5 +156,5 @@ At runtime a governor (`core/quality-governor.js`) compares the measured frame r
 
 See [VALIDATION.md](./VALIDATION.md). There are three layers, all gated in CI:
 - a 13-check static audit
-- 173 Node unit tests with coverage thresholds
-- 122 Playwright browser tests on headless Chromium with SwiftShader
+- 179 Node unit tests with coverage thresholds
+- 126 Playwright browser tests on headless Chromium with SwiftShader

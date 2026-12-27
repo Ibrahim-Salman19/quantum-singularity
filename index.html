@@ -177,7 +177,7 @@
     <link rel="modulepreload" href="vendor/three-0.185.1/three.module.min.js" integrity="sha384-QHQk1LzjJlJYNdthXjKCmffpDRZL3EqJ7LfqBzyKyvGgjAYM2ZVuYtFGg42NcAJ/">
     <link rel="modulepreload" href="vendor/three-0.185.1/three.core.min.js" integrity="sha384-rx+KIp/9ptjArhnFAcpVoOc/ynktDsRtRJKIbC7YVKylEvFu8sgmzk9RmQ+CIV48">
 </head>
-<body>
+<body data-stage="opening">
 <noscript>
     <div style="position:fixed;top:0;left:0;right:0;z-index:9999;background:#0c100f;color:#edf1ee;padding:16px 24px;border-bottom:1px solid #8fcbb8;font-family:sans-serif;text-align:center;">
         <strong>Quantum Singularity</strong> &mdash; WebGL 2 GPU Particle Simulation. Please enable JavaScript in your browser to experience the real-time simulation and on-device gesture tracking. Read technical specifications at <a href="/llms.txt" style="color:#8fcbb8;">llms.txt</a> and <a href="/ARCHITECTURE.md" style="color:#8fcbb8;">ARCHITECTURE.md</a>.
@@ -311,9 +311,8 @@
 
 <!-- Guide modal -->
 <section id="intro-card" class="glass-panel" aria-labelledby="intro-title" hidden>
-    <p class="intro-eyebrow">Welcome</p>
     <h2 id="intro-title" class="intro-title">Play the field with your hands.</h2>
-    <p class="intro-text">Raise a hand to your webcam to steer the particles with gestures, or simply <span class="pointer-fine">move your mouse</span><span class="pointer-coarse">drag across the screen</span>. Video is processed on this device and never uploaded.</p>
+    <p class="intro-text">Raise a hand to your webcam to steer the particles, or just <span class="pointer-fine">move your mouse</span><span class="pointer-coarse">drag across the screen</span>. Video never leaves this device.</p>
     <div class="intro-actions">
         <button type="button" id="intro-camera" class="btn-launch">Enable hand control</button>
         <button type="button" id="intro-dismiss" class="btn-secondary"><span class="pointer-fine">Explore with mouse</span><span class="pointer-coarse">Explore by touch</span></button>
@@ -426,7 +425,7 @@
                 <div class="modal-side-title">By the numbers</div>
                 <div class="shortcut-row">
                     <div class="shortcut-chip"><span class="kbd" id="eng-stat-particles">&mdash;</span><span>GPU particles</span></div>
-                    <div class="shortcut-chip"><span class="kbd">122</span><span>Playwright browser tests</span></div>
+                    <div class="shortcut-chip"><span class="kbd">126</span><span>Playwright browser tests</span></div>
                     <div class="shortcut-chip"><span class="kbd">3</span><span>Fused input modalities</span></div>
                     <div class="shortcut-chip"><span class="kbd">0</span><span>Server functions</span></div>
                     <div class="shortcut-chip"><span class="kbd">0</span><span>Per-frame GC allocations</span></div>

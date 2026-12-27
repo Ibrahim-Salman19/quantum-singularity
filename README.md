@@ -49,10 +49,11 @@ Camera and microphone are opt-in. Video and audio are analysed on your device an
 | **A black hole that bends light** | The accretion disk, the stars and the nebula behind them go through the same gravitational lens, so the far side of the disk stands up over the shadow and a photon ring closes around it. The side turning toward you is brighter, as Doppler beaming predicts. |
 | **Shapes that are what they are called** | The Clifford attractor is the iterated map, the Lorenz butterfly is integrated with Runge-Kutta, the Hopf fibres are linked circles from S³, and the tesseract has its 32 edges and 24 faces. |
 | **On-device ML, fused with geometry** | MediaPipe's gesture model is blended with a hand-written landmark classifier, weighted by how well the palm faces the camera, then debounced by a time-based state machine. |
+| **The picture has the stage** | The field forms under the title alone, then the panels fade in. Leave the mouse still for seven seconds, or play with your hands, and they step back until you move it. |
 | **Zero CPU particle work** | The particle field has no position buffer. Every position is computed in the vertex shader from a shuffled index and a hash of its number, so the CPU uploads nothing per frame. |
 | **Frame-rate independent everywhere** | Smoothing, debouncing and easing run on elapsed seconds, not frame counts, and behave the same at 30 Hz and 144 Hz. This is pinned by tests at 30/60/120/144 Hz. |
 | **Adapts to the device** | GPU and device probing picks a tier at boot (software renderer, integrated or discrete GPU), then pixel ratio and particle count follow the measured frame time. Quality is only given up while that actually makes the display faster. |
-| **Tested like a product** | 173 unit tests (99.8 % line coverage of the logic modules), 122 browser tests in headless Chromium, and a 13-check static audit, all gated in CI. |
+| **Tested like a product** | 179 unit tests (99.8 % line coverage of the logic modules), 126 browser tests in headless Chromium, and a 13-check static audit, all gated in CI. |
 | **Locked-down delivery** | Strict CSP with no `'unsafe-inline'` script, `sha384` hashes on every library module, HSTS and a same-origin camera/microphone policy. A browser test boots the app under the exact production headers. |
 | **No build step** | Native ES modules and an import map. Three.js is committed in `vendor/`, so the repository is the deployable site and runs without any CDN. |
 
@@ -113,8 +114,8 @@ The in-app **Build** panel (`B`) and **Stats** readout (`P`, which shows GPU tim
 | Layer | What runs | Where |
 | :--- | :--- | :--- |
 | **Static audit** | 13 checks, including: JS syntax, module graph (imports resolve to real exports), every `getElementById` target exists, the vendored Three.js files match their import-map hashes and the npm release, strict-CSP hash of the import map, topology bindings, every spec file runs in CI, and every deployed reference exists and is not excluded from the deploy | `npm run test:static` |
-| **Unit** | 173 tests on the pure logic modules (gesture classifier, fusion and state machine, audio DSP, device tiering, quality governor, morph timing, palettes, Lorenz integration, share links, maths), with coverage thresholds enforced: 99.8 % lines, 95.4 % branches, 100 % functions | `npm run test:unit` |
-| **Browser** | 122 Playwright tests on headless Chromium with SwiftShader: real camera pipeline with a fake device, shader compilation, checks that each shape at the largest tier is neither washed out nor grey, that the black hole has a dark shadow, a lensed arc and a brighter approaching side, modal focus traps, keyboard map, layout from phone to desktop, stalled and failed downloads, first-run flow, tab-hide teardown, and the full app under the production CSP | `npm run test:e2e` |
+| **Unit** | 179 tests on the pure logic modules (gesture classifier, fusion and state machine, audio DSP, device tiering, quality governor, morph timing, interface stage, palettes, Lorenz integration, share links, maths), with coverage thresholds enforced: 99.8 % lines, 95.7 % branches, 100 % functions | `npm run test:unit` |
+| **Browser** | 126 Playwright tests on headless Chromium with SwiftShader: real camera pipeline with a fake device, shader compilation, checks that each shape at the largest tier is neither washed out nor grey, that the black hole has a dark shadow, a lensed arc and a brighter approaching side, modal focus traps, keyboard map, layout from phone to desktop, stalled and failed downloads, first-run flow, tab-hide teardown, and the full app under the production CSP | `npm run test:e2e` |
 
 CI runs the audit and unit tests first, then the browser suites in parallel. Writing the unit layer found real bugs, each now pinned by a regression test:
 
@@ -166,6 +167,7 @@ src/
   core/device-profile.js   GPU/device classification → quality tier and budgets
   core/quality-governor.js when to trade resolution for frame rate, and when not to
   core/shape-morph.js      which two shapes are on screen and how far between them
+  core/stage.js            when the panels wait, show and step back
   gesture/classifier.js    landmark geometry scoring + neural/geometry fusion
   gesture/state-machine.js EMA + hysteresis gesture debouncer
   audio/dsp.js             FFT band mapping, band levels, onset detection
@@ -198,7 +200,7 @@ Every module in `src/` except `main.js` and two short browser scripts (`boot.js`
 - **Accessibility.** Everything is reachable from the keyboard. Modals trap and restore focus with an `inert` background. The app respects `prefers-reduced-motion` (no auto-rotation, no beat flash, slowest starting speed) and `prefers-reduced-transparency`. Beat flashes are limited to three per second for everyone (WCAG 2.3.1), and interface text is at least 10 px on every screen.
 - **Resilience.** The app degrades gracefully without WebGL 2 or float render targets, or with a GPU timer, a CDN, a camera, the clipboard or `localStorage` missing. A stalled or failed download shows a message instead of a dead page. The app also survives WebGL context loss and restore.
 
-**Requirements:** a browser with WebGL 2 and import maps (any current Chrome, Edge, Firefox or Safari). Hand tracking needs a webcam, and hardware acceleration is strongly recommended. The CI suite runs on Chromium.
+**Requirements:** a browser with WebGL 2 and import maps (any current Chrome, Edge, Firefox or Safari). Hand tracking needs a webcam, and hardware acceleration is strongly recommended. The CI suite runs on Chromium; Firefox 162 and WebKitGTK 2.52 were checked by hand (see [VALIDATION.md](./VALIDATION.md)).
 
 ---
 

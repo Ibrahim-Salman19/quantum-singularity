@@ -722,6 +722,32 @@
         transform: translateY(0);
     }
 
+    /* ── Stage (src/core/stage.js) ──────────────────────────────────────────────
+       The field opens alone under its title, then the panels fade in. After a while
+       without input they step back, and the cursor with them. */
+    body[data-stage="opening"] :is(#controls, #nui, #bottom-hud, .info-actions, .active-topology, #info-desc, .info-meta, #mobile-toggle-btn) {
+        opacity: 0;
+        pointer-events: none;
+        animation: stage-fallback .8s 10s forwards;   /* if the script never gets to it */
+    }
+    @keyframes stage-fallback { to { opacity: 1; } }
+    body[data-stage="reveal"] :is(#controls, #nui, #bottom-hud, .info-actions, .active-topology, #info-desc, .info-meta, #mobile-toggle-btn) {
+        transition: opacity .8s var(--ease);
+    }
+    body[data-stage="reveal"] #controls { transition-delay: .10s; }
+    body[data-stage="reveal"] #nui { transition-delay: .20s; }
+    body[data-stage="reveal"] #bottom-hud { transition-delay: .30s; }
+    body[data-stage="idle"] :is(#ui, #nui, #bottom-hud, #focus-exit) {
+        opacity: 0;
+        transition: opacity 1.4s var(--ease);
+    }
+    /* A finger cannot hover to wake the panels first, so a tap must not land on one it
+       cannot see. */
+    body.touching[data-stage="idle"] :is(#info, #controls, #nui, #bottom-hud, #focus-exit) { pointer-events: none; }
+    /* Playing by hand leaves the mouse alone, and the hand needs its readout. */
+    body[data-stage="idle"]:has(#camera-toggle[aria-pressed="true"]) #nui { opacity: 1; }
+    body[data-stage="idle"] canvas.webgl-canvas { cursor: none; }
+
     #gesture-ring.active {
         animation: ring-pulse-taste .55s var(--ease) forwards;
     }
@@ -993,7 +1019,7 @@
         position: absolute;
         z-index: 150;
         left: 50%;
-        bottom: 86px;
+        bottom: 24px;
         width: min(468px, calc(100vw - 32px));
         padding: 18px 18px 16px;
         border-color: var(--line-strong);
@@ -1011,14 +1037,10 @@
         transform: translate(-50%, 0);
     }
     body.focus-mode #intro-card { opacity: 0; visibility: hidden; pointer-events: none; }
-    .intro-eyebrow {
-        color: var(--accent);
-        font: 500 10.5px/1.2 'JetBrains Mono', monospace;
-        letter-spacing: .12em;
-        text-transform: uppercase;
-    }
+    /* The card takes the status bar's place instead of standing on top of it. */
+    body.greeting #bottom-hud { opacity: 0; visibility: hidden; pointer-events: none; }
     .intro-title {
-        margin: 7px 0 6px;
+        margin: 0 0 6px;
         color: var(--text);
         font-size: 22px;
         font-weight: 600;
@@ -1153,12 +1175,14 @@
         #intro-card {
             left: max(12px, env(safe-area-inset-left));
             right: max(12px, env(safe-area-inset-right));
-            bottom: calc(max(12px, env(safe-area-inset-bottom)) + 52px);
+            bottom: max(12px, env(safe-area-inset-bottom));
             width: auto;
             padding: 15px 15px 13px;
             transform: translateY(10px);
         }
         #intro-card.visible { transform: translateY(0); }
+        /* Its first button does what this panel's does, and the field needs the room. */
+        body.greeting #nui { opacity: 0; visibility: hidden; pointer-events: none; }
         .intro-title { font-size: 19px; }
         .intro-text { font-size: 13px; }
         .intro-actions { display: grid; grid-template-columns: 1fr 1fr; }
