@@ -438,10 +438,10 @@ export const PARTICLE_VERTEX_SHADER = /* glsl */`
         float ember = step(0.984, e.y);
         float light = b.lum * magnified * spark * shrink * shrink * drawn / major;
         light *= (1.0 + 3.5 * ember) * (1.0 + uAudioPulse * 0.30 + uAudioTreble * 0.15);
-        vLight = ramp(b.heat) * light;
+        vLight = ramp(b.heat) * light * 1.17;     // what the sprite's window takes away
         vSprite = vec4(stretch > 0.01 ? streak / stretch : vec2(1.0, 0.0), 1.0, major / drawn);
 
-        gl_PointSize = 4.4 * major;
+        gl_PointSize = 3.6 * major;               // 1.8 sigma each way; the tail beyond costs fill and adds little light
         gl_Position = magnified > 0.0 && mv.z < -0.5 ? projectionMatrix * vec4(mv, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
     }
 `;
@@ -456,9 +456,9 @@ export const PARTICLE_FRAGMENT_SHADER = /* glsl */`
         // An oriented Gaussian. The window reaches zero inside the sprite, so there is no
         // hard edge to see and no need for discard, which would switch off the framebuffer
         // compression tile-based mobile GPUs depend on.
-        vec2  p = (gl_PointCoord - 0.5) * vec2(4.4, -4.4);
+        vec2  p = (gl_PointCoord - 0.5) * vec2(3.6, -3.6);
         vec2  s = vec2(dot(p, vSprite.xy), dot(p, vec2(-vSprite.y, vSprite.x)) * vSprite.w);
-        float window = max(0.0, 1.0 - dot(p, p) * 0.2066);
+        float window = max(0.0, 1.0 - dot(p, p) * 0.3086);
         fragColor = vec4(vLight * exp(-0.5 * dot(s, s)) * window, 1.0);
     }
 `;

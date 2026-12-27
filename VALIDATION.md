@@ -102,10 +102,10 @@ The seven new tests are the onboarding and CSP specs.
 
 | Place | Luminance | Test requires |
 | :--- | ---: | :--- |
-| Inside the shadow | 0.073 | under 0.08 |
-| Lensed arc above it | 0.411 | over three times the shadow |
-| Disk, side turning away | 0.367 | |
-| Disk, side turning toward the viewer | 0.748 | over 1.15 times the side turning away |
+| Inside the shadow | 0.072 | under 0.08 |
+| Lensed arc above it | 0.417 | over three times the shadow |
+| Disk, side turning away | 0.369 | |
+| Disk, side turning toward the viewer | 0.750 | over 1.15 times the side turning away |
 
 ---
 

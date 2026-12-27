@@ -452,7 +452,7 @@ const bloomPass = new UnrealBloomPass(
 // Tight glow, little haze: the default mix gives the widest blurs almost as much weight
 // as the narrow ones, which in HDR lays a grey veil over the black parts of the frame.
 const BLOOM_GAIN = 0.42;   // slider units to pass strength, for an HDR source
-bloomPass.compositeMaterial.uniforms.bloomFactors.value = [1.0, 0.48, 0.20, 0.06, 0.015];
+bloomPass.compositeMaterial.uniforms.bloomFactors.value = [1.0, 0.46, 0.18, 0.042, 0.010];
 bloomPass.materialHighPassFilter.fragmentShader = BRIGHT_PASS_FRAGMENT_SHADER;
 composer.addPass(bloomPass);
 
