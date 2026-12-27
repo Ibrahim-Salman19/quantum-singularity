@@ -98,7 +98,7 @@ export const PARTICLE_VERTEX_SHADER = /* glsl */`
             // Material leaves in pulses, so the jet carries knots of light outward.
             float knots = 0.55 + 0.75 * pow(0.5 + 0.5 * sin(s * 34.0 - uTime * 3.4), 3.0);
             b.heat = 0.10 + 0.55 * pow(1.0 - s, 2.0);
-            b.lum = pow(1.0 - s, 1.6) * knots * 1.5 * min(uJetPower * 1.6, 1.8);
+            b.lum = pow(1.0 - s, 1.6) * knots * 1.5 * min(uJetPower * 1.6, 1.8) * (1.0 + uAudioBass);
             b.size = 0.85 + 0.5 * s;
             b.beta = 0.0;
             return b;
@@ -134,8 +134,9 @@ export const PARTICLE_VERTEX_SHADER = /* glsl */`
             float k = floor(r.x * 46.0);
             float a = k * GOLDEN_ANGLE, s = sqrt(q.x);
             float lean = 0.10 + 0.34 * fract(k * 0.618);
-            float R = sin(lean) * s * 0.85, tip = smoothstep(0.86, 1.0, s);
-            b.p = vec3(cos(a) * R, 0.10 + cos(lean) * s * 0.95 - 0.80, sin(a) * R) * uScale;
+            float tall = 0.62 + 0.40 * fract(k * 0.7549), tip = smoothstep(0.86, 1.0, s);
+            float R = sin(lean) * s * tall;
+            b.p = vec3(cos(a) * R, 0.10 + cos(lean) * s * tall - 0.80, sin(a) * R) * uScale;
             b.v = vec3(cos(a) * sin(lean), cos(lean), sin(a) * sin(lean)) * uScale * 0.03;
             b.heat = 0.80 + 0.20 * tip;
             b.lum = 0.25 + 1.3 * tip;
@@ -311,7 +312,12 @@ export const PARTICLE_VERTEX_SHADER = /* glsl */`
 
     Body body(int shape, float n, vec3 r, vec3 q) {
         if (shape == 0) return singularity(n, r, q);
-        if (shape == 1) return lotus(n, r, q);
+        if (shape == 1) {
+            // Authored at petal length 1 to 3; enlarged to fill the frame like the others.
+            Body b = lotus(n, r, q);
+            b.p *= 1.22;  b.v *= 1.22;  b.lum *= 1.10;
+            return b;
+        }
         if (shape == 2) return tesseract(n, r, q);
         if (shape == 3) return clifford(n, r, q);
         if (shape == 4) return hopf(n, r, q);
@@ -349,7 +355,16 @@ export const PARTICLE_VERTEX_SHADER = /* glsl */`
         vec3 flow = curl(pos / uScale * 1.15 + 3.1, uTime * 0.7);
         pos += flow * uScale * (0.085 * churn + 0.55 * stray);
         pos += curl(pos / uScale * 3.4, uTime * 1.1) * uScale * 0.028 * churn * churn;
-        pos *= 1.0 + uAudioBass * 0.09 + uAudioPulse * 0.04;
+        pos *= 1.0 + uAudioBass * 0.09;
+        // A beat sends a shell outward through the shape: the pulse decays from 1 to 0, so
+        // what is left of it says how far the shell has travelled.
+        if (uAudioPulse > 0.01) {
+            float shell = length(pos) / uScale - 6.0 * (1.0 - uAudioPulse);
+            float crest = uAudioPulse * exp(-shell * shell * 2.5);
+            pos *= 1.0 + 0.16 * crest;
+            b.lum *= 1.0 + 1.1 * crest;
+            b.heat += 0.25 * crest;
+        }
 
         if (uBirth < 1.0) {
             // Opening collapse: cold dust spirals in from far outside and lights up.
@@ -422,7 +437,7 @@ export const PARTICLE_VERTEX_SHADER = /* glsl */`
         // One particle in sixty is an ember: larger and brighter, for scale and sparkle.
         float ember = step(0.984, e.y);
         float light = b.lum * magnified * spark * shrink * shrink * drawn / major;
-        light *= (1.0 + 3.5 * ember) * (1.0 + uAudioPulse * 0.55 + uAudioTreble * 0.15);
+        light *= (1.0 + 3.5 * ember) * (1.0 + uAudioPulse * 0.30 + uAudioTreble * 0.15);
         vLight = ramp(b.heat) * light;
         vSprite = vec4(stretch > 0.01 ? streak / stretch : vec2(1.0, 0.0), 1.0, major / drawn);
 

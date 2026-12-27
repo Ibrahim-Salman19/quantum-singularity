@@ -65,7 +65,7 @@
             "6 morphing mathematical topologies (Singularity Accretion, Quantum Lotus, 4D Tesseract, Clifford Attractor, Hopf Fibration, Lorenz Manifold)",
             "On-device neural & geometric sensor fusion for hand tracking via MediaPipe Tasks Vision",
             "4-band real-time audio FFT with adaptive beat detection",
-            "Bloom, aspect-ratio corrected chromatic aberration, and gamma-space grain synthesis",
+            "Gravitational lensing, Doppler beaming, HDR bloom and hue-preserving tone mapping",
             "Adaptive quality: GPU-tier detection plus a frame-time governor for pixel ratio, particle count and inference rate",
             "Full keyboard accessibility and WCAG AA contrast compliance"
           ],
@@ -107,7 +107,7 @@
               "name": "How does Quantum Singularity simulate 110,000 particles with zero CPU overhead?",
               "acceptedAnswer": {
                 "@type": "Answer",
-                "text": "Quantum Singularity derives all particle 3D coordinates entirely within the GLSL vertex shader using procedural mathematical functions from a per-particle index attribute and elapsed time. Because positions are calculated on the GPU, there is no position buffer and no particle data is uploaded per frame."
+                "text": "Quantum Singularity derives all particle 3D coordinates entirely within the GLSL vertex shader using procedural mathematical functions of a per-particle index, a hash of the vertex number and elapsed time. Because positions are calculated on the GPU, there is no position buffer and no particle data is uploaded per frame."
               }
             },
             {
@@ -123,7 +123,7 @@
               "name": "What mathematical topologies are featured in Quantum Singularity?",
               "acceptedAnswer": {
                 "@type": "Answer",
-                "text": "The simulation features six dynamic topological manifolds: Keplerian Accretion Disk, Phyllotaxis Lotus (golden angle spiral at 137.508 degrees), 4D Tesseract hypercube projection, Clifford Strange Attractor, Hopf Fibration (mapping 3-sphere to 2-sphere), and the Lorenz Chaotic Manifold."
+                "text": "The simulation features six shapes: a black hole with a Keplerian accretion disk, a lotus whose petal whorls turn by the golden angle (137.508 degrees), a 4D tesseract projected to 3D, the Clifford strange attractor, the Hopf fibration (linked circles of the 3-sphere), and the Lorenz attractor."
               }
             },
             {
@@ -335,7 +335,7 @@
             <div class="modal-grid" aria-label="Gesture controls">
                 <div class="guide-card">
                     <div class="card-title">Point</div>
-                    <div class="card-desc">Aim with your index finger to pull the particle field toward that position.</div>
+                    <div class="card-desc">Aim with your index finger. The field winds up around the point you aim at.</div>
                 </div>
                 <div class="guide-card">
                     <div class="card-title">Open palm</div>
@@ -347,7 +347,7 @@
                 </div>
                 <div class="guide-card">
                     <div class="card-title">Pointer</div>
-                    <div class="card-desc">Move the mouse or a finger to pull the particles. Drag to turn the view, and scroll or pinch to zoom. Double-click to return to the default distance.</div>
+                    <div class="card-desc">Move the mouse or a finger to stir the field. Drag to turn the view, and scroll or pinch to zoom. Double-click to return to the default distance.</div>
                 </div>
                 <div class="guide-card">
                     <div class="card-title">Sound</div>
@@ -398,11 +398,15 @@
             <div class="modal-grid" aria-label="Technical highlights">
                 <div class="guide-card">
                     <div class="card-title">GPU-procedural particles</div>
-                    <div class="card-desc">Every point is positioned inside the vertex shader each frame from a topology function &mdash; there is no CPU simulation and no per-vertex position buffer upload.</div>
+                    <div class="card-desc">Every particle&rsquo;s position, motion, colour and brightness is computed in the vertex shader each frame. There is no position buffer, and nothing is uploaded per frame.</div>
+                </div>
+                <div class="guide-card">
+                    <div class="card-title">Light that bends</div>
+                    <div class="card-desc">The disk, the stars and the nebula pass through one gravitational lens, which raises the far side of the disk over the shadow and draws the photon ring. The side turning toward you is brighter.</div>
                 </div>
                 <div class="guide-card">
                     <div class="card-title">Three fused input channels</div>
-                    <div class="card-desc">Pointer, on-device MediaPipe hand-gesture recognition, and live microphone FFT analysis all drive the same shader uniforms through one attractor and turbulence pipeline.</div>
+                    <div class="card-desc">Pointer, on-device MediaPipe hand-gesture recognition, and live microphone FFT analysis all drive the same small set of shader uniforms.</div>
                 </div>
                 <div class="guide-card">
                     <div class="card-title">Frame-rate independent by construction</div>
@@ -422,7 +426,7 @@
                 <div class="modal-side-title">By the numbers</div>
                 <div class="shortcut-row">
                     <div class="shortcut-chip"><span class="kbd" id="eng-stat-particles">&mdash;</span><span>GPU particles</span></div>
-                    <div class="shortcut-chip"><span class="kbd">114</span><span>Playwright browser tests</span></div>
+                    <div class="shortcut-chip"><span class="kbd">122</span><span>Playwright browser tests</span></div>
                     <div class="shortcut-chip"><span class="kbd">3</span><span>Fused input modalities</span></div>
                     <div class="shortcut-chip"><span class="kbd">0</span><span>Server functions</span></div>
                     <div class="shortcut-chip"><span class="kbd">0</span><span>Per-frame GC allocations</span></div>
