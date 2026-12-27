@@ -6,17 +6,24 @@
  * logic (classification, filtering, DSP, URL state, device tiering) lives in
  * sibling modules and is unit-tested under Node; see ARCHITECTURE.md.
  */
-import { clamp, clamp01, lerp, smooth01, easeOutExpo, approach, OneEuroFilter, createLcg } from './core/math.js';
+import { clamp, clamp01, lerp, smooth01, approach, OneEuroFilter, createLcg } from './core/math.js';
 import { computeQualityProfile, parseQualityOverride, pointSizeCompensation } from './core/device-profile.js';
+import { createShapeMorph } from './core/shape-morph.js';
 import { createQualityGovernor } from './core/quality-governor.js';
 import { GESTURE_LABELS, geometryGestureScores, mediaPipeGestureScores, fuseGestureScores } from './gesture/classifier.js';
 import { createGestureStateMachine, GESTURE_THRESHOLDS } from './gesture/state-machine.js';
 import { computeAudioBandBins, computeAudioBands, detectAudioOnset } from './audio/dsp.js';
 import { parseShareHash, serializeShareState } from './state/share-link.js';
+import { paletteRamp, mixRamps, srgbToLinear } from './render/palettes.js';
+import { buildLorenzOrbits, LORENZ_SAMPLES, LORENZ_ORBITS } from './render/lorenz.js';
 import { PARTICLE_VERTEX_SHADER, PARTICLE_FRAGMENT_SHADER } from './render/shaders/particles.js';
-import { CINEMATIC_VERTEX_SHADER, CINEMATIC_FRAGMENT_SHADER } from './render/shaders/cinematic.js';
+import { STAR_VERTEX_SHADER, STAR_FRAGMENT_SHADER } from './render/shaders/stars.js';
+import {
+    FULLSCREEN_VERTEX_SHADER, NEBULA_BAKE_FRAGMENT_SHADER, NEBULA_VERTEX_SHADER, NEBULA_FRAGMENT_SHADER
+} from './render/shaders/nebula.js';
+import { CINEMATIC_VERTEX_SHADER, CINEMATIC_FRAGMENT_SHADER, BRIGHT_PASS_FRAGMENT_SHADER } from './render/shaders/cinematic.js';
 
-let THREE, OrbitControls, EffectComposer, RenderPass, UnrealBloomPass, ShaderPass, OutputPass;
+let THREE, OrbitControls, EffectComposer, RenderPass, UnrealBloomPass, ShaderPass;
 try {
     const modules = await Promise.all([
         import('three'),
@@ -24,8 +31,7 @@ try {
         import('three/addons/postprocessing/EffectComposer.js'),
         import('three/addons/postprocessing/RenderPass.js'),
         import('three/addons/postprocessing/UnrealBloomPass.js'),
-        import('three/addons/postprocessing/ShaderPass.js'),
-        import('three/addons/postprocessing/OutputPass.js')
+        import('three/addons/postprocessing/ShaderPass.js')
     ]);
     [THREE] = modules;
     ({ OrbitControls } = modules[1]);
@@ -33,7 +39,6 @@ try {
     ({ RenderPass } = modules[3]);
     ({ UnrealBloomPass } = modules[4]);
     ({ ShaderPass } = modules[5]);
-    ({ OutputPass } = modules[6]);
 } catch (error) {
     const banner = document.getElementById('fatal-banner');
     banner.textContent = 'The 3D engine could not be loaded. Check your connection and reload the page.';
@@ -374,10 +379,12 @@ engOverlay.addEventListener('keydown', (e) => {
 // 1. RENDERER + SCENE
 // ═══════════════════════════════════════════
 const scene  = new THREE.Scene();
-scene.fog    = new THREE.FogExp2(0x080a0a, 0.0014);
 
 const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.5, 2000);
-camera.position.set(0, 45, 140);
+// Resting camera distance. The field of view is vertical, so a tall screen sees a narrower
+// slice of the field from the same place: step back until a shape fits across it.
+const restingRadius = () => 140 * clamp(0.80 / camera.aspect, 1, 1.75);
+camera.position.set(0, 45, 140).setLength(restingRadius());
 
 let renderer;
 try {
@@ -400,9 +407,6 @@ renderer.domElement.className = 'webgl-canvas';
 renderer.domElement.setAttribute('aria-label', 'Interactive quantum particle simulation');
 renderer.setSize(innerWidth, innerHeight, false);
 renderer.setPixelRatio(effectiveDPR());
-renderer.outputColorSpace = THREE.SRGBColorSpace;
-renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 0.92;
 document.body.appendChild(renderer.domElement);
 
 const orbit = new OrbitControls(camera, renderer.domElement);
@@ -417,20 +421,19 @@ orbit.enablePan      = false;
 // ═══════════════════════════════════════════
 // 2. POST-PROCESSING PIPELINE
 // ═══════════════════════════════════════════
-// The composer targets are 8-bit on every tier. Particles blend additively, and
-// their shading is authored for a buffer that saturates at display white: the
-// densest region clips to a bright core while the disk, jets and event horizon
-// around it stay readable. Half-float targets let the same regions sum to many
-// times display white, and ACES plus bloom then washed the whole disk out, on
-// exactly the GPUs that draw the most particles. UnrealBloomPass allocates its
-// own half-float mip chain, so the blur itself keeps float precision.
+// Particles blend additively in linear light, and dense regions sum to many times
+// display white. Half-float targets keep that range, and the final pass maps it to the
+// screen by brightness, so a dense region stays coloured instead of clipping to white.
+// WebGL2 needs an extension to render to float targets; without one the chain falls
+// back to 8-bit and only the brightest regions lose detail.
 const gl = renderer.getContext();
 // HUD quality readout: "AUTO" while the adaptive loop is steering, or the pinned
 // tier name when ?quality= locked it.
 const hudModeLabel = () => `${adaptiveQualityLocked ? `${qualityProfile.tier.toUpperCase()} LOCKED` : 'AUTO'} Q${Math.round(adaptiveScale * 100)}`;
 
+const hdrSupported = Boolean(gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'));
 const sceneTarget = new THREE.WebGLRenderTarget(1, 1, {
-    type: THREE.UnsignedByteType,
+    type: hdrSupported ? THREE.HalfFloatType : THREE.UnsignedByteType,
     depthBuffer: false,
     stencilBuffer: false
 });
@@ -443,9 +446,14 @@ composer.addPass(renderPass);
 const bloomPass = new UnrealBloomPass(
     new THREE.Vector2(innerWidth, innerHeight),
     INITIAL_BLOOM,
-    ultraLowTier ? 0.20 : 0.25,
-    ultraLowTier ? 0.88 : 0.85
+    0,
+    0.9
 );
+// Tight glow, little haze: the default mix gives the widest blurs almost as much weight
+// as the narrow ones, which in HDR lays a grey veil over the black parts of the frame.
+const BLOOM_GAIN = 0.42;   // slider units to pass strength, for an HDR source
+bloomPass.compositeMaterial.uniforms.bloomFactors.value = [1.0, 0.48, 0.20, 0.06, 0.015];
+bloomPass.materialHighPassFilter.fragmentShader = BRIGHT_PASS_FRAGMENT_SHADER;
 composer.addPass(bloomPass);
 
 const CinematicShader = {
@@ -453,8 +461,9 @@ const CinematicShader = {
         tDiffuse: { value: null },
         uTime:    { value: 0 },
         uCA:      { value: 0.003 },
-        uVig:     { value: 1.0 },
+        uVig:     { value: 0.55 },
         uGrain:   { value: 0.018 },
+        uExposure:{ value: 1.0 },
         // Aspect-correction for the chromatic aberration offset, so fringing is
         // radially symmetric instead of stretched horizontally on wide displays.
         uAspect:  { value: new THREE.Vector2(1, 1) }
@@ -484,8 +493,6 @@ function updateCinematicAspect(w, h) {
     if (w >= h) a.set(w / h, 1); else a.set(1, h / w);
 }
 updateCinematicAspect(innerWidth, innerHeight);
-const outputPass = new OutputPass();
-composer.addPass(outputPass);
 
 // ═══════════════════════════════════════════
 // 3. FULL-GPU PARTICLE SYSTEM
@@ -493,20 +500,7 @@ composer.addPass(outputPass);
 const geo = new THREE.BufferGeometry();
 
 const aIdxArr = new Float32Array(N);
-const aSdArr  = new Float32Array(N);
-// Bipolar jet polarity, stored explicitly as -1/+1. It used to be recovered inside
-// the shader with `mod(floor(aIndex * uTotalCount), 2.0)`, which round-trips an
-// integer through a float32 division and back -- landing on k-1 for some particles
-// and giving arbitrary polarity. An attribute is exact and cheaper.
-const aPolArr = new Float32Array(N);
-// Seeds come from a fixed-seed PRNG rather than Math.random(), so every load
-// renders the same field: screenshots, captures and visual regressions compare.
-const seedRng = createLcg(0x2545f491);
-for (let i = 0; i < N; i++) {
-    aIdxArr[i] = i / N;
-    aSdArr[i] = seedRng.next();
-    aPolArr[i] = (i & 1) ? 1 : -1;
-}
+for (let i = 0; i < N; i++) aIdxArr[i] = i / N;
 
 // Adaptive quality lowers the draw range, which draws a *prefix* of the buffer.
 // Because every topology maps aIndex monotonically to radius, an ordered buffer made
@@ -518,39 +512,42 @@ const shuffleRng = createLcg(0x9e3779b9);
 for (let i = N - 1; i > 0; i--) {
     const j = shuffleRng.nextUint() % (i + 1);
     const ti = aIdxArr[i]; aIdxArr[i] = aIdxArr[j]; aIdxArr[j] = ti;
-    const ts = aSdArr[i];  aSdArr[i]  = aSdArr[j];  aSdArr[j]  = ts;
-    const tp = aPolArr[i]; aPolArr[i] = aPolArr[j]; aPolArr[j] = tp;
 }
 
-// No `position` attribute: every position is computed procedurally in the vertex
-// shader, so the conventional N*3 buffer was 1.3 MB of zeros uploaded to the GPU and
-// bound on every draw. Three.js derives the vertex count from any attribute, so
-// aIndex serves that role.
+// No `position` attribute: the vertex shader computes every position. One float per
+// particle is all the CPU ever uploads; every other per-particle random number is an
+// integer hash of gl_VertexID. Three.js takes the vertex count from this attribute.
 geo.setAttribute('aIndex', new THREE.BufferAttribute(aIdxArr, 1));
-geo.setAttribute('aSeed',  new THREE.BufferAttribute(aSdArr,  1));
-geo.setAttribute('aPolarity', new THREE.BufferAttribute(aPolArr, 1));
 geo.setDrawRange(0, Math.max(1, Math.floor(N * qualityProfile.initialParticleFraction)));
 
-// Shaders live in src/render/shaders/particles.js.
-const VERT = PARTICLE_VERTEX_SHADER;
-const FRAG = PARTICLE_FRAGMENT_SHADER;
+const lorenzTexture = new THREE.DataTexture(
+    buildLorenzOrbits(), LORENZ_SAMPLES, LORENZ_ORBITS, THREE.RGBAFormat, THREE.FloatType
+);
+lorenzTexture.needsUpdate = true;
+
+// The ramp on screen, and the two it is blended from while a palette changes.
+const ramp = paletteRamp(0);
 
 const partMat = new THREE.ShaderMaterial({
+    name: 'ParticleField',
+    glslVersion: THREE.GLSL3,
     uniforms: {
         uTime:       { value: 0 },
-        uTotalCount: { value: N },
-        uShape:      { value: 0 },
+        uOrbit:      { value: 0 },
+        uShapeA:     { value: 0 },
+        uShapeB:     { value: 0 },
+        uMorph:      { value: 0 },
+        uBirth:      { value: 1 },
         uScale:      { value: 18 },
-        uGravity:    { value: 1.15 },
         uJetPower:   { value: 0.85 },
         uChaos:      { value: 0.18 },
-        uSpeed:      { value: 0.55 },
-        uPalette:    { value: 0 },
-        uPaletteNext:{ value: 0 },
-        uPaletteMix: { value: 0 },
+        uRamp:       { value: ramp },
+        uLorenz:     { value: lorenzTexture },
         uPSize:      { value: 2.25 },
         // Shrinks points as the drawn count grows, so coverage stays constant (see device-profile.js).
         uCoverage:   { value: pointSizeCompensation(geo.drawRange.count) },
+        // A point is a square, so the pixels blended grow with the square of the streak.
+        uStretch:    { value: ultraLowTier ? 2.1 : lowTier ? 2.7 : 3.2 },
         uPixel:      { value: effectiveDPR() },
         // Drawing-buffer height in device pixels; feeds the perspective point-size term.
         uViewportHeight: { value: Math.max(1, innerHeight * effectiveDPR()) },
@@ -561,8 +558,8 @@ const partMat = new THREE.ShaderMaterial({
         uAudioMid:   { value: 0 },
         uAudioPulse: { value: 0 }
     },
-    vertexShader: VERT, fragmentShader: FRAG,
-    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending
+    vertexShader: PARTICLE_VERTEX_SHADER, fragmentShader: PARTICLE_FRAGMENT_SHADER,
+    transparent: true, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending
 });
 const particles = new THREE.Points(geo, partMat);
 // Vertex positions are generated procedurally in the GPU shader, so there is no
@@ -574,10 +571,8 @@ scene.add(particles);
 // ── Background starfield ──
 const sgeo = new THREE.BufferGeometry();
 const spos = new Float32Array(SN*3), scol = new Float32Array(SN*3);
-// Star brightness is authored perceptually (sRGB-ish), but a raw Float32 colour
-// attribute is consumed as linear working space in r185. Convert once at build time
-// so the intended brightness distribution survives OutputPass.
-const srgbToLinear = (c) => c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+// Star brightness is authored perceptually (sRGB-ish) and converted once to the linear
+// light the frame is composed in.
 for (let i = 0; i < SN; i++) {
     const r = 420 + Math.random()*700;
     const th = Math.random()*Math.PI*2, ph = Math.acos(2*Math.random()-1);
@@ -592,28 +587,68 @@ for (let i = 0; i < SN; i++) {
 sgeo.setAttribute('position', new THREE.BufferAttribute(spos, 3));
 sgeo.setAttribute('color',    new THREE.BufferAttribute(scol, 3));
 sgeo.setDrawRange(0, Math.max(1, Math.floor(SN * qualityProfile.initialStarFraction)));
-const stars = new THREE.Points(sgeo,
-    // sizeAttenuation must be off. Stars sit 420-1120 world units away, so with
-    // attenuation on they rendered at roughly 0.2-0.6 device pixels: effectively
-    // invisible, and crawling/flickering as the field rotates. A fixed screen-space
-    // size is both correct for a skybox and far cheaper to rasterise.
-    // fog is disabled because FogExp2 mixes toward a non-black colour under additive
-    // blending, which added a grey haze instead of fading the stars out.
-    new THREE.PointsMaterial({
-        size: 1.7,
-        sizeAttenuation: false,
-        vertexColors: true,
-        transparent: true,
-        opacity: 0.55,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-        fog: false
-    })
-);
+const starMat = new THREE.ShaderMaterial({
+    name: 'Starfield',
+    glslVersion: THREE.GLSL3,
+    uniforms: {
+        uTime:  { value: 0 },
+        uPixel: { value: effectiveDPR() },
+        uHole:  { value: 0 }        // radius of the shadow; 0 when no singularity is shown
+    },
+    vertexShader: STAR_VERTEX_SHADER, fragmentShader: STAR_FRAGMENT_SHADER,
+    transparent: true, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending
+});
+const stars = new THREE.Points(sgeo, starMat);
+const skyTurn = new THREE.Matrix4();
 // The star shell always encloses the camera (orbit maxDistance is 420), so the
 // bounding-sphere test can never cull it -- skip the per-frame check entirely.
 stars.frustumCulled = false;
 scene.add(stars);
+
+// ── Nebula backdrop ──
+// Skipped on the minimal tier, where the frame is drawn by the CPU or close to it and a
+// full-screen layer costs more than it gives.
+const skyGeo = new THREE.BufferGeometry();
+skyGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
+const skyTarget = new THREE.WebGLRenderTarget(lowTier ? 1024 : 2048, lowTier ? 512 : 1024, {
+    depthBuffer: false, stencilBuffer: false, wrapS: THREE.RepeatWrapping
+});
+const skyMat = new THREE.ShaderMaterial({
+    name: 'Nebula',
+    glslVersion: THREE.GLSL3,
+    uniforms: {
+        uSky:   { value: skyTarget.texture },
+        uRamp:  { value: ramp },
+        uHole:  { value: 0 },
+        uLevel: { value: 0.20 },
+        uSkyMatrix: { value: new THREE.Matrix3() }
+    },
+    vertexShader: NEBULA_VERTEX_SHADER, fragmentShader: NEBULA_FRAGMENT_SHADER,
+    depthWrite: false, depthTest: false
+});
+const sky = new THREE.Mesh(skyGeo, skyMat);
+sky.frustumCulled = false;
+sky.renderOrder = -1;
+sky.visible = !ultraLowTier;
+scene.add(sky);
+
+/** Paint the panorama. Runs at start-up, and again if the GPU context is lost. */
+function bakeSky() {
+    if (!sky.visible) return;
+    const bakeMat = new THREE.ShaderMaterial({
+        name: 'NebulaBake', glslVersion: THREE.GLSL3, depthWrite: false, depthTest: false,
+        vertexShader: FULLSCREEN_VERTEX_SHADER, fragmentShader: NEBULA_BAKE_FRAGMENT_SHADER
+    });
+    const bakeScene = new THREE.Scene();
+    const quad = new THREE.Mesh(skyGeo, bakeMat);
+    quad.frustumCulled = false;
+    bakeScene.add(quad);
+    renderer.setRenderTarget(skyTarget);
+    renderer.render(bakeScene, camera);
+    renderer.setRenderTarget(null);
+    bakeMat.dispose();
+}
+bakeSky();
 
 // ═══════════════════════════════════════════
 // 4. SLIDER CONTROLS
@@ -626,7 +661,7 @@ const uiV = {
     palette:0, psize:2.25, bloom:INITIAL_BLOOM
 };
 const DEFAULTS = { ...uiV };
-let shapeTween = null;
+const shapeMorph = createShapeMorph();
 let paletteTween = null;
 
 function mkSlider(cid, id, label, mn, mx, init) {
@@ -642,8 +677,8 @@ function mkSlider(cid, id, label, mn, mx, init) {
         uiV[id] = +inp.value;
         document.getElementById(id+'-v').textContent = fmt(uiV[id]);
         if (id === 'shape') {
-            shapeTween = null;
-            syncPresetBtns(uiV[id]);
+            shapeMorph.set(uiV.shape);
+            syncPresetBtns(uiV.shape);
         }
     });
     cg.appendChild(lbl); cg.appendChild(inp);
@@ -657,15 +692,13 @@ function setSlider(id, val) {
     el.value = v; uiV[id] = v;
     const ve = document.getElementById(id+'-v');
     if (ve) ve.textContent = fmt(v);
-    if (id === 'shape') syncPresetBtns(v);
+    if (id === 'shape') { shapeMorph.set(v); syncPresetBtns(v); }
 }
 
 function showPalette(palette) {
     paletteTween = null;
     uiV.palette = palette;
-    partMat.uniforms.uPalette.value = palette;
-    partMat.uniforms.uPaletteNext.value = palette;
-    partMat.uniforms.uPaletteMix.value = 0;
+    ramp.set(paletteRamp(palette));
     document.querySelectorAll('.swatch').forEach(sw => {
         const active = +sw.dataset.pal === palette;
         sw.classList.toggle('active', active);
@@ -674,11 +707,11 @@ function showPalette(palette) {
 }
 
 function resetSliders() {
-    shapeTween = null;
-    targetCameraRadius = DEFAULT_CAMERA_RADIUS;
+    targetCameraRadius = restingRadius();
     Object.entries(DEFAULTS).forEach(([k,v]) => {
-        if (k !== 'palette') setSlider(k, v);
+        if (k !== 'palette' && k !== 'shape') setSlider(k, v);
     });
+    morphShapeTo(DEFAULTS.shape);
     showPalette(DEFAULTS.palette);
 }
 
@@ -719,21 +752,25 @@ window.addEventListener('hashchange', applyShareHash);
 function morphShapeTo(target) {
     target = clamp(target, 0, 5);
     if (reducedMotionQuery.matches) {
-        shapeTween = null;
         setSlider('shape', target);
         return;
     }
-    // Resolve the DOM nodes once here rather than calling getElementById twice per
-    // frame for the whole 820ms of the tween.
-    shapeTween = {
-        from: uiV.shape,
-        to: target,
-        started: performance.now(),
-        duration: 820,
-        input: document.getElementById('shape'),
-        output: document.getElementById('shape-v')
-    };
+    shapeMorph.go(target, performance.now());
     syncPresetBtns(target);
+}
+// Runs once a frame: advances a morph and hands its two shapes to the shader.
+const shapeInput  = document.getElementById('shape');
+const shapeOutput = document.getElementById('shape-v');
+function applyShape(u, now) {
+    if (shapeMorph.active) {
+        shapeMorph.tick(now);
+        uiV.shape = shapeMorph.value;
+        shapeInput.value = String(uiV.shape);
+        shapeOutput.textContent = fmt(uiV.shape);
+    }
+    u.uShapeA.value = shapeMorph.a;
+    u.uShapeB.value = shapeMorph.b;
+    u.uMorph.value = shapeMorph.mix;
 }
 
 document.querySelectorAll('.btn-preset').forEach(btn => {
@@ -748,19 +785,14 @@ document.querySelectorAll('.swatch').forEach(sw => {
             s.setAttribute('aria-pressed', String(active));
         });
         const nextPalette = +sw.dataset.pal;
-        if (nextPalette === uiV.palette && !paletteTween) return;
-        const fromPalette = paletteTween ? paletteTween.to : uiV.palette;
+        if (nextPalette === uiV.palette) return;
         uiV.palette = nextPalette;
         if (reducedMotionQuery.matches) {
             paletteTween = null;
-            partMat.uniforms.uPalette.value = nextPalette;
-            partMat.uniforms.uPaletteNext.value = nextPalette;
-            partMat.uniforms.uPaletteMix.value = 0;
+            ramp.set(paletteRamp(nextPalette));
         } else {
-            partMat.uniforms.uPalette.value = fromPalette;
-            partMat.uniforms.uPaletteNext.value = nextPalette;
-            partMat.uniforms.uPaletteMix.value = 0;
-            paletteTween = { from: fromPalette, to: nextPalette, started: performance.now(), duration: 420 };
+            // Starts from the colours on screen, so changing your mind mid-fade is seamless.
+            paletteTween = { from: ramp.slice(), to: paletteRamp(nextPalette), started: performance.now(), duration: 600 };
         }
     };
     sw.addEventListener('click', activateSwatch);
@@ -773,12 +805,12 @@ document.querySelectorAll('.swatch').forEach(sw => {
 });
 
 const SHAPE_INFO = [
-    ['Singularity Accretion',    'GPU particles / black hole jets / adaptive bloom'],
-    ['Quantum Lotus',             'GPU particles / spherical harmonics / phyllotaxis'],
-    ['4D Breathing Tesseract',    'GPU particles / hyperdimensional lattice / 4D to 3D projection'],
-    ['Clifford Attractor',        'GPU particles / quantum vortex / non-Euclidean flow'],
-    ['Hopf Fibration',            'GPU particles / S³ stereographic projection / linked circles'],
-    ['Lorenz Manifold',           'GPU particles / strange attractor surface / butterfly wings'],
+    ['Singularity Accretion',    'Keplerian disk / bent light / relativistic beaming'],
+    ['Quantum Lotus',            'Five whorls / golden-angle phyllotaxis / slow bloom'],
+    ['4D Breathing Tesseract',   '32 edges / 24 faces / turning through a fourth axis'],
+    ['Clifford Attractor',       'Iterated map / seven steps per particle per frame'],
+    ['Hopf Fibration',           'Linked circles of S³ / four nested tori'],
+    ['Lorenz Manifold',          'Integrated orbits / σ 10 / ρ 28 / β 8⁄3'],
 ];
 let _infoCache = '';
 let _infoFadeTimer = null;
@@ -880,7 +912,7 @@ renderer.domElement.addEventListener('pointerup', (e) => {
     if (e.pointerType !== 'mouse') releasePointer();
 }, { passive: true });
 renderer.domElement.addEventListener('dblclick', () => {
-    targetCameraRadius = DEFAULT_CAMERA_RADIUS;
+    targetCameraRadius = restingRadius();
     orbit.target.set(0, 0, 0);
 });
 
@@ -928,8 +960,7 @@ const attractorTarget = new THREE.Vector3();
 const handNDC       = new THREE.Vector2();
 let handInfl = 0.0;
 let wantAutoRotate = !reducedMotionQuery.matches;
-const DEFAULT_CAMERA_RADIUS = 140;
-let targetCameraRadius = DEFAULT_CAMERA_RADIUS;
+let targetCameraRadius = restingRadius();
 // Camera distance at the end of the last rendered frame.
 let settledRadius = camera.position.distanceTo(orbit.target);
 let isZoomingActive = false;
@@ -2068,6 +2099,11 @@ let lastFpsShown = -1, lastFpsBucket = '';
 // still has usable phase resolution. Without this, an hour-long session pushes
 // sin() arguments past 25,000 and the twinkle/grain terms visibly quantise.
 const SIM_TIME_WRAP = 3600;
+const FIELD_TIME_WRAP = 8192;
+let fieldTime = 0, orbitPhase = 0;
+// The opening: dust falls together into the first shape. Skipped for reduced motion.
+const BIRTH_SECONDS = 3.0;
+let birth = reducedMotionQuery.matches ? 1 : 0;
 
 function resetPerformanceClocks() {
     const now = performance.now();
@@ -2086,6 +2122,7 @@ function setRenderRatio(dpr) {
     composer.setPixelRatio(dpr);
     composer.setSize(w, h);
     partMat.uniforms.uPixel.value = dpr;
+    starMat.uniforms.uPixel.value = dpr;
     partMat.uniforms.uViewportHeight.value = h * dpr;
 }
 
@@ -2116,7 +2153,7 @@ function applyRenderScale(scale) {
 // rebuilt from scratch on every single frame.
 function updateCinematicQuality(detail) {
     const reduced = reducedMotionQuery.matches || ultraLowTier;
-    cinPass.uniforms.uCA.value = reduced ? 0.0004 : lerp(0.0008, 0.0028, detail);
+    cinPass.uniforms.uCA.value = reduced ? 0.0004 : lerp(0.0002, 0.0007, detail);
     cinPass.uniforms.uGrain.value = reduced ? 0.003 : lerp(0.005, 0.016, detail);
 }
 
@@ -2142,6 +2179,13 @@ function animate(now = performance.now()) {
     if (!userPaused) {
         simTime += dt;
         if (simTime > SIM_TIME_WRAP) simTime -= SIM_TIME_WRAP;
+        // The field's own clocks are integrated rather than multiplied out in the shader:
+        // time x speed jumps the whole field by minutes when a speed slider moves.
+        // Real time, not the capped dt: at 10 fps the opening would otherwise take twice as long.
+        birth = Math.min(1, birth + clamp(elapsedMs, 0, 250) / 1000 / BIRTH_SECONDS);
+        const step = dt * uiV.speed * 0.85;
+        fieldTime = (fieldTime + step) % FIELD_TIME_WRAP;
+        orbitPhase = (orbitPhase + step * uiV.gravity) % FIELD_TIME_WRAP;
         governor.frame(elapsedMs);
         if (!adaptiveQualityLocked) applyGovernor(governor.evaluate(now));
         fcnt++;
@@ -2186,34 +2230,19 @@ function animate(now = performance.now()) {
         u.uHandPos.value.lerp(attractorTarget, 1 - Math.pow(0.0001, dt));
     }
 
-    if (shapeTween) {
-        const progress = clamp((now - shapeTween.started) / shapeTween.duration, 0, 1);
-        uiV.shape = lerp(shapeTween.from, shapeTween.to, easeOutExpo(progress));
-        if (shapeTween.input) shapeTween.input.value = String(uiV.shape);
-        if (shapeTween.output) shapeTween.output.textContent = fmt(uiV.shape);
-        if (progress >= 1) {
-            uiV.shape = shapeTween.to;
-            shapeTween = null;
-        }
-    }
     if (paletteTween) {
         const progress = clamp((now - paletteTween.started) / paletteTween.duration, 0, 1);
-        u.uPaletteMix.value = progress * progress * (3 - 2 * progress);
-        if (progress >= 1) {
-            u.uPalette.value = paletteTween.to;
-            u.uPaletteNext.value = paletteTween.to;
-            u.uPaletteMix.value = 0;
-            paletteTween = null;
-        }
+        mixRamps(paletteTween.from, paletteTween.to, progress * progress * (3 - 2 * progress), ramp);
+        if (progress >= 1) paletteTween = null;
     }
 
-    u.uTime.value     = simTime;
-    u.uShape.value    = uiV.shape;
+    u.uTime.value     = fieldTime;
+    u.uOrbit.value    = orbitPhase;
+    applyShape(u, now);
+    u.uBirth.value    = birth;
     u.uScale.value    = uiV.scale;
-    u.uGravity.value  = uiV.gravity;
     u.uJetPower.value = uiV.jetPower;
     u.uChaos.value    = uiV.chaos;
-    u.uSpeed.value    = uiV.speed;
     u.uPSize.value    = uiV.psize;
 
     updateAudioReactivity(dt);
@@ -2228,15 +2257,24 @@ function animate(now = performance.now()) {
     cinPass.uniforms.uTime.value = simTime;
     // Pulse (onset transient) + mid-bass swell both drive bloom so kick hits AND
     // bass guitar create a visible flash without competing with each other.
-    const targetBloom = clamp(uiV.bloom + beatFlash * 0.22 + audioMidBassSmooth * 0.14, 0, 3);
+    const targetBloom = clamp(uiV.bloom + beatFlash * 0.22 + audioMidBassSmooth * 0.14, 0, 3) * BLOOM_GAIN;
     if (bloomPass.strength !== targetBloom) bloomPass.strength = targetBloom;
     // Fillrate optimization for low-end / no-GPU / software renderers:
     // When bloom is near zero, disable UnrealBloomPass so EffectComposer completely skips the 5 mip passes.
-    const shouldEnableBloom = targetBloom > 0.01;
+    const shouldEnableBloom = targetBloom > 0.004;
     if (bloomPass.enabled !== shouldEnableBloom) bloomPass.enabled = shouldEnableBloom;
 
-    setInfo(Math.min(5, Math.max(0, Math.round(uiV.shape))));
+    setInfo(shapeMorph.dominant);
     stars.rotation.y = reducedMotionQuery.matches ? 0 : simTime * 0.009;
+    // How much of the singularity is on screen decides how strongly its mass bends the stars.
+    const holeShare = (shapeMorph.a === 0 ? 1 - shapeMorph.mix : 0) + (shapeMorph.b === 0 ? shapeMorph.mix : 0);
+    starMat.uniforms.uHole.value = uiV.scale * holeShare * smooth01(0.35, 0.95, birth);
+    starMat.uniforms.uTime.value = simTime;
+    skyMat.uniforms.uHole.value = starMat.uniforms.uHole.value;
+    // The backdrop turns with the stars: view space to world, then the stars' own rotation.
+    skyMat.uniforms.uSkyMatrix.value.setFromMatrix4(
+        skyTurn.makeRotationY(-stars.rotation.y).multiply(camera.matrixWorld)
+    );
 
     const currentRadius = camera.position.distanceTo(orbit.target);
     // Only OrbitControls changes the distance between frames, so a difference here is
@@ -2280,6 +2318,7 @@ renderer.domElement.addEventListener('webglcontextrestored', () => {
     gpuTimer = new GPUTimer(gl);
     resetPerformanceClocks();
     resizeExperience();
+    bakeSky();
     document.getElementById('fatal-banner').classList.remove('visible');
     void renderer.compileAsync(scene, camera).catch(error => console.warn('[Renderer] restore precompile skipped', error));
 }, false);
@@ -2291,8 +2330,11 @@ function resizeExperience() {
     // the rAF fires after teardown and touches a disposed renderer/composer.
     if (graphicsDisposed) return;
     const w = Math.max(1, innerWidth), h = Math.max(1, innerHeight);
+    // Turning a phone refits the view, unless the visitor has chosen their own distance.
+    const atRest = Math.abs(targetCameraRadius - restingRadius()) < 0.5;
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
+    if (atRest) targetCameraRadius = restingRadius();
     setRenderRatio(effectiveDPR());
     updateCinematicAspect(w, h);
     // Resizing clears the canvas, so a paused field needs a frame drawn into it.
@@ -2311,7 +2353,8 @@ reducedMotionQuery.addEventListener?.('change', () => {
     // must be refreshed when the preference flips mid-session.
     updateCinematicQuality(clamp((adaptiveScale - MIN_RENDER_SCALE) / (1 - MIN_RENDER_SCALE), 0, 1));
     if (reduced) {
-        shapeTween = null;
+        if (shapeMorph.active) setSlider('shape', shapeMorph.target);
+        birth = 1;
         stars.rotation.y = 0;
     }
 });
@@ -2374,7 +2417,11 @@ function cleanupGraphics() {
     geo.dispose();
     partMat.dispose();
     sgeo.dispose();
-    stars.material.dispose();
+    starMat.dispose();
+    skyGeo.dispose();
+    skyMat.dispose();
+    skyTarget.dispose();
+    lorenzTexture.dispose();
     for (const pass of composer.passes) {
         try { pass.dispose?.(); } catch (_) {}
     }

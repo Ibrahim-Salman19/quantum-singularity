@@ -160,14 +160,12 @@
         "./vendor/three-0.185.1/addons/controls/OrbitControls.js": "sha384-4rziNxOBZKQ69i+w+f89KJ55TCYquwchVbByQwmaOeIOXdOU2PLDn3kOfXHwIJC9",
         "./vendor/three-0.185.1/addons/postprocessing/EffectComposer.js": "sha384-9Rdp95mYHRj8gGxPz4TqkDaCUh8rd67b7V5slkjz7GA9uNXtykhptQdEPPOocbUn",
         "./vendor/three-0.185.1/addons/postprocessing/MaskPass.js": "sha384-5MFlCMNYgjI2KQDXH12DjwyKtWiXRsrFMMGKIP3pCQemWtt1INLwPKwZDF0TEKG9",
-        "./vendor/three-0.185.1/addons/postprocessing/OutputPass.js": "sha384-3IFYrRLOw90S3gt5Xi3JVTJrETpklthjLSmnmeyqxQmh1knUIaGPwbRsk35kgNoW",
         "./vendor/three-0.185.1/addons/postprocessing/Pass.js": "sha384-927X5fcqlqKPsXZV1w3tv5BZx797OXX3D/TDJk0FHwJd12z58B5aqS77g5LZoprI",
         "./vendor/three-0.185.1/addons/postprocessing/RenderPass.js": "sha384-uXlYrFHzQTAiW5xsJFs0kB/Pym7jA0qunZ+aS1V25CJ1MjaKbgNQv5SjoEzNoa4F",
         "./vendor/three-0.185.1/addons/postprocessing/ShaderPass.js": "sha384-0DjIyth2/18aCmCo4x7GEOqSJTu3uNx5ptRg+rlkZ7zs9MlNfUXVEhbUuzVzglaG",
         "./vendor/three-0.185.1/addons/postprocessing/UnrealBloomPass.js": "sha384-HZL+5ILFcHlBFu9mQNWD9y0+a1Soe3WyoO6G350cB6WhhmkttNSftznMx5wP2QWd",
         "./vendor/three-0.185.1/addons/shaders/CopyShader.js": "sha384-Hxod3deUgRexb42wOr+7J8ySu/QNr1oXlCfY9bivrSKBseng+R34eirHq/Rvvxee",
         "./vendor/three-0.185.1/addons/shaders/LuminosityHighPassShader.js": "sha384-pJrfb1+CmauCtIjocA5YIJaosvBlTpTYBJLn6km9pktlMGoyTXhviuXjgzV2jcns",
-        "./vendor/three-0.185.1/addons/shaders/OutputShader.js": "sha384-7B5u2okAR4bArb4emcYnTiZPFpV3wPNvV3ZY9xre0xp3cNKs2TeaYiOyMDa/bDAi",
         "./vendor/three-0.185.1/three.core.min.js": "sha384-rx+KIp/9ptjArhnFAcpVoOc/ynktDsRtRJKIbC7YVKylEvFu8sgmzk9RmQ+CIV48",
         "./vendor/three-0.185.1/three.module.min.js": "sha384-QHQk1LzjJlJYNdthXjKCmffpDRZL3EqJ7LfqBzyKyvGgjAYM2ZVuYtFGg42NcAJ/",
         "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.35/vision_bundle.mjs": "sha384-Ll1OFMb+0geb9fpvYvxFbnpB/UjqBeQ2iVta6EtAGmIW2s0Oed/AhFDe+32PXnKs",
@@ -202,7 +200,7 @@
             </div>
         </div>
         <div class="active-topology"><span>Topology</span><strong id="info-title">Singularity Accretion</strong></div>
-        <p id="info-desc">GPU particles / black hole jets / adaptive bloom</p>
+        <p id="info-desc">Keplerian disk / bent light / relativistic beaming</p>
         <div class="info-meta" aria-label="Experience capabilities">
             <span>WebGL 2</span><span>Adaptive render</span><span>Local vision</span><span>Local audio</span>
         </div>
@@ -245,11 +243,11 @@
         <div class="control-section">
             <div class="section-label">Appearance</div>
             <div class="palette-swatches" id="palette-swatches" role="group" aria-label="Particle palettes">
-                <button type="button" class="swatch active" data-pal="0" aria-pressed="true" style="background:linear-gradient(90deg,#00d9b2,#315ed9)" aria-label="Deep Space Teal" title="Deep Space Teal"></button>
-                <button type="button" class="swatch" data-pal="1" aria-pressed="false" style="background:linear-gradient(90deg,#e54465,#d89b43)" aria-label="Solar Supernova" title="Solar Supernova"></button>
-                <button type="button" class="swatch" data-pal="2" aria-pressed="false" style="background:linear-gradient(90deg,#9a4ec4,#49bec2)" aria-label="Ion Violet" title="Ion Violet"></button>
-                <button type="button" class="swatch" data-pal="3" aria-pressed="false" style="background:linear-gradient(90deg,#54bd7d,#4aa6c2)" aria-label="Aurora" title="Aurora"></button>
-                <button type="button" class="swatch" data-pal="4" aria-pressed="false" style="background:linear-gradient(90deg,#d86a45,#7650b8)" aria-label="Spectrum" title="Spectrum"></button>
+                <button type="button" class="swatch active" data-pal="0" aria-pressed="true" style="background:linear-gradient(90deg,#1663b8,#12c4b4,#a5ecc4,#ffc987)" aria-label="Deep Space Teal" title="Deep Space Teal"></button>
+                <button type="button" class="swatch" data-pal="1" aria-pressed="false" style="background:linear-gradient(90deg,#a81d43,#f0582a,#ffb347,#fff0c9)" aria-label="Solar Supernova" title="Solar Supernova"></button>
+                <button type="button" class="swatch" data-pal="2" aria-pressed="false" style="background:linear-gradient(90deg,#6a2fd0,#c94fe0,#6fd0ff,#e9f4ff)" aria-label="Ion Violet" title="Ion Violet"></button>
+                <button type="button" class="swatch" data-pal="3" aria-pressed="false" style="background:linear-gradient(90deg,#0f8f86,#3fe08a,#c6f36a,#ffb3dd)" aria-label="Aurora" title="Aurora"></button>
+                <button type="button" class="swatch" data-pal="4" aria-pressed="false" style="background:linear-gradient(90deg,#a838dd,#f2477a,#ffa53a,#62ecc8)" aria-label="Spectrum" title="Spectrum"></button>
             </div>
             <div class="cg" id="cg-psize"></div>
             <div class="cg" id="cg-bloom"></div>

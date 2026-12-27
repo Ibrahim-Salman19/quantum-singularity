@@ -1,278 +1,449 @@
 /**
- * Particle field shaders (GLSL ES 1.00 syntax; Three.js ShaderMaterial).
+ * Particle field shaders (GLSL ES 3.00).
  *
- * There is no position attribute: the vertex shader derives every particle's
- * position procedurally from its shuffled index, a per-particle seed and the live
- * uniforms (topology morph, gravity, jets, chaos, attractor, audio), so the CPU
- * uploads nothing per frame.
+ * There is no position attribute: the vertex shader derives every particle from its
+ * shuffled index, an integer hash of its vertex id and the live uniforms, so the CPU
+ * uploads nothing per frame. Each shape returns a Body: where the particle is, which
+ * way it is moving, and how hot and bright it is there.
+ *
+ * Light is conserved. A sprite that would be smaller than a pixel is drawn at the
+ * smallest size that does not shimmer and dimmed by the area it gained, and a streak is
+ * dimmed by how far it is stretched, so brightness means density at every resolution,
+ * zoom level and particle budget.
  *
  * @module render/shaders/particles
  */
+import { LENS_GLSL } from './lens.js';
+import { LORENZ_SAMPLES, LORENZ_ORBITS } from '../lorenz.js';
 
 export const PARTICLE_VERTEX_SHADER = /* glsl */`
     precision highp float;
+    precision highp int;
+    precision highp sampler2D;
     #define PI  3.14159265358979
     #define TAU 6.28318530717959
-    // Golden angle in radians (137.50776 degrees) -- the phyllotaxis constant.
     #define GOLDEN_ANGLE 2.39996322972865332
 
-    uniform float uTime, uShape, uScale, uGravity, uJetPower, uChaos, uSpeed;
-    uniform int   uPalette, uPaletteNext;
-    uniform float uPaletteMix, uPSize, uCoverage, uPixel, uTotalCount, uHandInfl, uViewportHeight;
+    uniform float uTime;                    // field clock, already scaled by Time Warp
+    uniform float uOrbit;                   // integrated orbital phase (Time Warp x Spacetime Warp)
+    uniform int   uShapeA, uShapeB;         // the two shapes being blended
+    uniform float uMorph;                   // 0 = all A, 1 = all B
+    uniform float uBirth;                   // 0..1, the opening collapse
+    uniform float uScale, uJetPower, uChaos;
+    uniform float uPSize, uCoverage, uPixel, uViewportHeight;
+    uniform float uStretch;                 // longest streak, as a multiple of its width
+    uniform vec3  uRamp[5];
+    uniform sampler2D uLorenz;
     uniform vec3  uHandPos;
-    // Live microphone bands (0..1, smoothed on the CPU) -- a third input channel
-    // alongside pointer/hand attraction. Bass swells the whole field radially,
-    // treble sharpens curl turbulence, mid drives a hue shift, and pulse is a
-    // fast-decaying transient impulse fired on detected onsets.
+    uniform float uHandInfl;
+    // Live microphone bands (0..1, smoothed on the CPU): bass swells the field, treble
+    // feeds the turbulence, mid heats the colours, pulse is a decaying beat impulse.
     uniform float uAudioBass, uAudioTreble, uAudioMid, uAudioPulse;
 
-    attribute float aIndex, aSeed, aPolarity;
-    varying vec3  vColor;
-    varying float vEnergy, vTwinkle;
+    in float aIndex;
+    out vec3 vLight;
+    flat out vec4 vSprite;                  // streak direction (xy), 1/major, 1/minor in sprite units
 
-    vec3 curl(vec3 p, float t, float f) {
+    struct Body {
+        vec3  p;        // position
+        vec3  v;        // half-length of the motion streak, along the flow
+        float heat;     // 0..1 position in the palette ramp
+        float lum;      // relative light output
+        float size;     // relative sprite size
+        float beta;     // orbital speed as a fraction of c, for Doppler beaming
+    };
+
+    ${LENS_GLSL}
+
+    // PCG3D: three well-mixed uniform values from three integers, identical on every GPU.
+    vec3 hash3(uint id, uint stream) {
+        uvec3 v = uvec3(id, stream, id ^ 0x9e3779b9u) * 1664525u + 1013904223u;
+        v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y;
+        v ^= v >> 16u;
+        v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y;
+        return vec3(v >> 8u) / 16777216.0;
+    }
+
+    vec2 gaussian(vec2 u) {
+        float r = sqrt(-2.0 * log(max(u.x, 1e-5)));
+        return r * vec2(cos(TAU * u.y), sin(TAU * u.y));
+    }
+
+    vec3 curl(vec3 p, float t) {
         return vec3(
-            cos(p.y*f + t*.7)*sin(p.z*f*1.1) - sin(p.y*f*.9)*cos(p.z*f + t*.5),
-            cos(p.z*f + t*.6)*sin(p.x*f*1.2) - sin(p.z*f*.8)*cos(p.x*f + t*.6),
-            cos(p.x*f + t*.8)*sin(p.y*f)     - sin(p.x*f*1.1)*cos(p.y*f + t*.7)
+            cos(p.y + t*.7)*sin(p.z*1.1) - sin(p.y*.9)*cos(p.z + t*.5),
+            cos(p.z + t*.6)*sin(p.x*1.2) - sin(p.z*.8)*cos(p.x + t*.6),
+            cos(p.x + t*.8)*sin(p.y)     - sin(p.x*1.1)*cos(p.y + t*.7)
         );
     }
 
-    vec4 topo0(float nI, float t, float scl, float grv, float jp, float ch) {
-        float isJet = pow(abs(sin(nI * PI * 50.0)), 30.0);
-        float dW    = 1.0 - isJet;
-        float dR    = scl * (1.2 + 8.0 * pow(nI, 1.5));
-        float dTh   = nI * uTotalCount * GOLDEN_ANGLE + t * grv * scl / max(dR, 0.1);
-        float dN    = sin(dR * 0.5 - t * 3.0) * ch;
-        float dX    = dR * cos(dTh + dN);
-        float dZ    = dR * sin(dTh + dN);
-        float dY    = sin(dTh * 5.0 + t) * (dR * 0.05) * ch;
-        float jY    = aPolarity * (scl + nI * scl * 12.0 * jp);
-        float jR    = scl * 0.15 / (1.0 + nI * 10.0) * abs(sin(nI * 100.0 - t * 10.0));
-        float jT    = nI * 500.0 + t * 5.0;
-        return vec4(dX*dW + jR*cos(jT)*isJet, dY*dW + jY*isJet, dZ*dW + jR*sin(jT)*isJet, isJet);
+    float spinAngle() { return uTime * 0.12 + 2.6; }
+    mat2 rot(float a) { float c = cos(a), s = sin(a); return mat2(c, s, -s, c); }
+
+    // ── 1. Singularity ───────────────────────────────────────────────────────────────
+    // A thin Keplerian disk (angular speed falls as r^-1.5) with a two-armed density
+    // wave, and a pair of helical jets along the spin axis.
+    Body singularity(float n, vec3 r, vec3 q) {
+        Body b;
+        if (r.z < 0.10) {
+            float up = r.x < 0.5 ? -1.0 : 1.0;
+            float s = fract(q.x + uTime * (0.10 + 0.05 * q.y));
+            float h = 1.02 + 6.4 * s * (0.35 + 0.75 * uJetPower);
+            vec2  g = gaussian(vec2(r.y, q.z));
+            float strand = floor(q.y * 2.0) * PI + s * 15.0 - uTime * 2.6;
+            float w = 0.05 + 0.34 * pow(s, 0.85);
+            vec2  c = vec2(cos(strand), sin(strand)) * w * 0.62 + g * w * 0.30;
+            b.p = vec3(c.x, up * h, c.y) * uScale;
+            b.v = vec3(-sin(strand) * w, up * 0.6, cos(strand) * w) * uScale * 0.06;
+            // Material leaves in pulses, so the jet carries knots of light outward.
+            float knots = 0.55 + 0.75 * pow(0.5 + 0.5 * sin(s * 34.0 - uTime * 3.4), 3.0);
+            b.heat = 0.10 + 0.55 * pow(1.0 - s, 2.0);
+            b.lum = pow(1.0 - s, 1.6) * knots * 1.5 * min(uJetPower * 1.6, 1.8);
+            b.size = 0.85 + 0.5 * s;
+            b.beta = 0.0;
+            return b;
+        }
+        float x = 1.24 + 4.1 * pow(n, 1.5);
+        float orbital = pow(1.24 / x, 1.5);
+        float th = r.x * TAU + uOrbit * 1.9 * orbital;
+        vec2  g = gaussian(vec2(r.y, q.x));
+        x += 0.02 * g.y;
+        float lift = 0.016 * x * g.x + 0.012 * uChaos * x * x * sin(2.0 * th + x * 1.7 - uTime * 0.9);
+        b.p = vec3(x * cos(th), lift, x * sin(th)) * uScale;
+        b.v = vec3(-sin(th), 0.0, cos(th)) * uScale * x * 0.035;
+        // Spiral density wave: a pattern the gas moves through, not a mark it carries, so
+        // it never winds up however long the field has been running.
+        float arm = 0.5 + 0.5 * cos(2.0 * th + 6.2 * log(x) - uTime * 0.55);
+        float ring = 0.62 + 0.38 * sin(x * 17.0 + 2.6 * sin(x * 4.1) + 1.4 * sin(x * 9.7));
+        float edge = smoothstep(1.20, 1.42, x) * smoothstep(5.5, 3.2, x);
+        b.heat = 1.04 * pow(1.24 / x, 0.98) - 0.07 + 0.10 * (arm - 0.5);
+        b.lum = 0.62 * edge * pow(1.24 / x, 0.25) * mix(0.35, 1.55, arm * arm) * ring;
+        b.size = 0.85 + 0.20 * x;
+        b.beta = 0.42 * sqrt(1.24 / x);
+        return b;
     }
 
-    vec3 topo1(float nI, float t, float scl, float ch) {
-        float phi  = acos(clamp(1.0 - 2.0*nI, -1.0, 1.0));
-        float theta = nI * uTotalCount * GOLDEN_ANGLE;
-        float m   = 7.0;
-        float b1  = abs(cos(m * theta * 0.25));
-        float b2  = abs(sin(m * theta * 0.25));
-        float rs  = min(8.0, pow(max(1e-6, pow(b1,1.5) + pow(b2,1.5)), -1.0/1.2));
-        float fold = phi * (0.6 + 0.4 * cos(t * 0.6));
-        float rV  = scl * 0.9 * rs * sin(fold) + sin(nI * 31415.9) * ch * scl * 0.15;
-        float zV  = scl * 0.9 * rs * cos(fold) + cos(nI * 27182.8) * ch * scl * 0.15;
-        float fTh = theta + sin(rV * 0.05 - t) * 2.0;
-        return vec3(rV*cos(fTh), zV, rV*sin(fTh));
+    // ── 2. Quantum Lotus ─────────────────────────────────────────────────────────────
+    // Five whorls of petals, each set turned from the last by the golden angle. The
+    // flower opens and closes in a slow wave that starts at the heart.
+    Body lotus(float n, vec3 r, vec3 q) {
+        Body b;
+        b.beta = 0.0;
+        if (r.z < 0.05) {
+            // Stamens: fine upright filaments with lit tips.
+            float k = floor(r.x * 46.0);
+            float a = k * GOLDEN_ANGLE, s = sqrt(q.x);
+            float lean = 0.10 + 0.34 * fract(k * 0.618);
+            float R = sin(lean) * s * 0.85, tip = smoothstep(0.86, 1.0, s);
+            b.p = vec3(cos(a) * R, 0.10 + cos(lean) * s * 0.95 - 0.80, sin(a) * R) * uScale;
+            b.v = vec3(cos(a) * sin(lean), cos(lean), sin(a) * sin(lean)) * uScale * 0.03;
+            b.heat = 0.80 + 0.20 * tip;
+            b.lum = 0.25 + 1.3 * tip;
+            b.size = 0.9 + 0.5 * tip;
+            return b;
+        }
+        if (r.z > 0.93) {
+            // Ripples spreading on the water the flower floats on.
+            float R = 0.6 + 4.4 * sqrt(r.x), a = r.y * TAU;
+            float wave = 0.5 + 0.5 * cos(R * 9.0 - uTime * 2.0);
+            b.p = vec3(R * cos(a), -0.98 + 0.03 * wave, R * sin(a)) * uScale;
+            b.v = vec3(-sin(a), 0.0, cos(a)) * uScale * 0.07;
+            b.heat = 0.06 + 0.16 * wave;
+            b.lum = pow(wave, 5.0) * smoothstep(5.0, 1.6, R) * 2.0;
+            b.size = 1.0;
+            return b;
+        }
+        // Outer whorls are larger, so they get proportionally more particles.
+        float layer = floor(5.0 * pow(r.x, 0.72));
+        float f = layer / 4.0;
+        float count = 5.0 + 2.0 * layer;
+        float slot = r.y * count;
+        float turn = floor(slot) / count * TAU + layer * GOLDEN_ANGLE + 0.05 * uTime;
+        float v = fract(slot) * 2.0 - 1.0;
+        float u = pow(n, 0.70);
+        // A third of the light traces the outline, and part of the rest gathers into veins.
+        float outline = step(q.x, 0.24), vein = step(0.62, q.x);
+        v = mix(v, sign(v) * (1.0 - 0.035 * q.y), outline);
+        v = mix(v, (floor(v * 4.0) + 0.5) / 4.0 * (0.35 + 0.65 * u) + 0.012 * (q.y - 0.5), vein);
+        float bloom = 0.5 + 0.5 * sin(uTime * 0.45 - f * 1.3);
+        float len = mix(1.35, 3.10, f);
+        float open = mix(0.42, 1.38, f) + 0.22 * bloom * (0.35 + f);   // lean of the petal at its base
+        float bend = mix(0.95, 0.80, f) - 0.20 * bloom;                // how far it curls back up
+        float a = open - bend * 0.5 * u;
+        float along = len * u;
+        float R = sin(a) * along + 0.10, y = cos(a) * along;
+        float width = len * 0.40 * pow(sin(PI * pow(u, 0.80)), 0.72) * (1.0 - 0.18 * u);
+        float cup = 0.62 * width * v * v;                              // edges fold up toward the heart
+        vec2  radial = vec2(R - cup * cos(a), y + cup * sin(a) - 0.80);
+        float side = width * v;
+        float ct = cos(turn), st = sin(turn);
+        b.p = vec3(radial.x * ct - side * st, radial.y, radial.x * st + side * ct) * uScale;
+        b.v = vec3(sin(a) * ct, cos(a), sin(a) * st) * uScale * 0.045;
+        b.heat = mix(0.80, 0.14, f) + 0.30 * (u - 0.45) + 0.16 * outline;
+        b.lum = (0.42 + 1.5 * outline + 0.55 * vein) * smoothstep(0.0, 0.16, u) * mix(0.42, 1.0, f);
+        b.size = mix(1.0, 0.80, outline);
+        return b;
     }
 
-    vec3 topo2(float nI, float t, float scl, float ch) {
-        float breath = 1.0 + 0.35 * sin(t*1.5 + nI*PI*4.0);
-        float gS = floor(nI * 16.0), sub = fract(nI * 16.0);
-        float ang = sub * TAU, bS = scl * 0.4 * breath;
-        float s1 = mod(gS,2.0)>=1.0?1.:-1., s2=mod(floor(gS/2.),2.)>=1.?1.:-1.;
-        float s4 = mod(floor(gS/4.),2.)>=1.?1.:-1., s8=mod(floor(gS/8.),2.)>=1.?1.:-1.;
-        float x4=s1*bS+bS*.4*cos(ang*3.+t), y4=s2*bS+bS*.4*sin(ang*2.+t*.7);
-        float z4=s4*bS+bS*.4*cos(ang*5.-t*.5), w4=s8*bS+bS*.5*sin(ang*4.+t*1.3)*ch;
-        float cx=cos(t*.8), sx=sin(t*.8), tmp=x4*cx-w4*sx; w4=x4*sx+w4*cx; x4=tmp;
-        float cy=cos(t*.5), sy=sin(t*.5);      tmp=y4*cy-w4*sy; w4=y4*sy+w4*cy; y4=tmp;
-        float f=(scl*2.0)/max(0.001, 2.5*scl+w4);
-        return vec3(x4*f, y4*f, z4*f);
+    // ── 3. Tesseract ─────────────────────────────────────────────────────────────────
+    // The 32 edges, 24 faces and 16 vertices of a 4D hypercube, turned in two planes that
+    // both contain the fourth axis and then projected 4D to 3D in perspective.
+    Body tesseract(float n, vec3 r, vec3 q) {
+        Body b;
+        b.beta = 0.0;
+        uint  bits = uint(q.x * 16.0);
+        vec4  corner = vec4(uvec4(bits, bits >> 1u, bits >> 2u, bits >> 3u) & 1u) * 2.0 - 1.0;
+        vec4  p = corner, dir = vec4(0.0);
+        int   axis = int(r.x * 4.0);
+        float kind = r.z;
+        b.size = 1.0;
+        if (kind < 0.62) {                              // edges, with light running along them
+            float s = fract(n + uTime * 0.045 * (corner.x * corner.y));
+            p[axis] = s * 2.0 - 1.0;
+            dir[axis] = 1.0;
+            float pulse = pow(0.5 + 0.5 * cos(TAU * (s * 2.0 - uTime * 0.16) + corner.z), 6.0);
+            b.lum = 0.75 + 1.9 * pulse;
+        } else if (kind < 0.94) {                       // faces, drawn as a fine lattice
+            int other = (axis + 1 + int(r.y * 3.0)) & 3;
+            p[axis] = n * 2.0 - 1.0;
+            p[other] = (floor(q.z * 9.0) + 0.5) / 4.5 - 1.0;
+            dir[axis] = 1.0;
+            b.lum = 0.26;
+        } else {                                        // vertices
+            b.lum = 1.7;
+            b.size = 1.5;
+        }
+        p.xz *= rot(0.35);
+        p.xw = rot(uTime * 0.46) * p.xw;  dir.xw = rot(uTime * 0.46) * dir.xw;
+        p.yw = rot(uTime * 0.29) * p.yw;  dir.yw = rot(uTime * 0.29) * dir.yw;
+        float w = 1.0 / (3.1 - p.w);
+        float breath = 1.0 + 0.05 * sin(uTime * 0.9);
+        float k = 4.5 * breath * w;
+        vec2  g = gaussian(vec2(r.y, q.y));
+        float spread = (kind >= 0.94 ? 0.055 : 0.010) + 0.020 * uChaos;
+        b.p = (p.xyz * k + vec3(g, g.x * g.y) * spread) * uScale;
+        b.v = (dir.xyz + p.xyz * dir.w * w) * k * uScale * 0.030;
+        b.heat = 0.5 + 0.30 * p.w + 0.10 * (kind < 0.62 ? 1.0 : -1.0);
+        b.lum *= 0.20 + 0.62 * smoothstep(-2.0, 2.0, p.w);
+        return b;
     }
 
-    vec3 topo3(float nI, float t, float scl, float ch) {
-        float tC=nI*PI*64.+t*.2, pC=nI*TAU+t*.5;
-        float rC=scl*(.4+.6*sin(nI*100.+t));
-        float wA=sin(tC*.5+t)*ch, wB=cos(pC*3.-t*.7)*ch;
-        return vec3(rC*sin(tC)*cos(pC+wA)+cos(tC*7.)*(ch*4.),
-                    rC*sin(tC)*sin(pC+wB)+sin(pC*7.)*(ch*4.),
-                    rC*cos(tC)+sin(tC*11.+t*2.)*(ch*3.));
+    // ── 4. Clifford attractor ────────────────────────────────────────────────────────
+    // The map itself, iterated from a random start: x' = sin(a y) + c cos(a x),
+    // y' = sin(b x) + d cos(b y). Seven steps land every particle on the attractor. Its
+    // depth is a delay embedding, taken from the iterate before. The four coefficients
+    // drift slowly, which makes particles stream along the sheets.
+    Body clifford(float n, vec3 r, vec3 q) {
+        Body b;
+        float a = 1.50 + 0.10 * sin(uTime * 0.11), bb = -1.80 + 0.08 * sin(uTime * 0.083 + 1.0);
+        float c = 1.60 + 0.12 * sin(uTime * 0.071 + 2.0), d = 0.90 + 0.14 * sin(uTime * 0.097 + 4.0);
+        vec2 z = (vec2(n, r.x) - 0.5) * 3.2, prev = z;
+        for (int i = 0; i < 7; i++) {
+            prev = z;
+            z = vec2(sin(a * z.y) + c * cos(a * z.x), sin(bb * z.x) + d * cos(bb * z.y));
+        }
+        // The Jacobian of the last step maps a direction to the local flow along the sheet.
+        vec2 grad = vec2(a * cos(a * prev.y) - c * a * sin(a * prev.x), bb * cos(bb * prev.x) - d * bb * sin(bb * prev.y));
+        float depth = sin(0.5 * a * prev.x + prev.y);
+        b.p = vec3(z.x * 1.12, depth * 1.15, z.y * 1.12) * uScale * 1.12;
+        b.p = b.p.xzy;
+        b.v = vec3(grad.x, grad.y, 0.0) * uScale * 0.006;
+        float speed = length(z - prev);
+        b.heat = 0.10 + 0.24 * speed + 0.16 * depth;
+        b.lum = 0.8;
+        b.size = 0.85;
+        b.beta = 0.0;
+        return b;
     }
 
-    // topo4: Hopf Fibration: stereographic projection of S³ onto R³.
-    // Each particle traces one fibre of the Hopf bundle π: S³ → S². The fibre
-    // through the point (η,ξ) on S² is a great circle on S³; stereographic
-    // projection maps it to a circle in R³. Nearby fibres on S² produce linked
-    // circles in R³ that never intersect; the global result is a nested toroidal
-    // weave filling all of space. The slowly-breathing η parameter makes the
-    // whole structure pulse gently rather than standing rigid.
-    vec3 topo4(float nI, float t, float scl, float ch) {
-        // u parametrizes position along the fibre circle; v shifts fibres within
-        // the chosen latitude band; eta selects which latitude on S².
-        float u   = nI * TAU * 17.0 + t * 0.38;
-        float v   = nI * PI  * 9.0  + t * 0.21;
-        float eta = PI * (0.22 + 0.18 * sin(t * 0.41 + nI * TAU * 3.0));
-        // Unit quaternion on S³ (cos(η)·e^{iu}, sin(η)·e^{iv}):
-        float q1 = cos(eta) * cos(u);
-        float q2 = cos(eta) * sin(u);
-        float q3 = sin(eta) * cos(v);
-        float q4 = sin(eta) * sin(v);
-        // Inverse stereographic projection from south pole (q4 = −1). The
-        // denominator is clamped away from zero so the south-pole singularity
-        // cannot produce Inf/NaN for the ~0.1% of particles that land there.
-        float denom = max(0.08, 1.0 + q4);
-        vec3 p = vec3(q1, q2, q3) / denom * (scl * 0.44);
-        // Mild curl displacement so the fibres visibly breathe:
-        p += curl(p, t, 0.022) * (ch * scl * 0.09);
-        return p;
+    // ── 5. Hopf fibration ────────────────────────────────────────────────────────────
+    // Every fibre is a circle in S3 lying over one point of S2. Fibres over a circle of
+    // latitude fill a torus, and any two of them are linked exactly once. A slow rotation
+    // of S3 carries the nested tori through one another.
+    Body hopf(float n, vec3 r, vec3 q) {
+        Body b;
+        float torus = floor(r.x * 4.0);
+        float eta = 0.34 + 0.27 * torus;
+        float fibres = 14.0 + 6.0 * torus;
+        float sheen = step(0.80, r.z);                  // a fifth fills the surfaces in faintly
+        float phi = mix((floor(r.y * fibres) + 0.5) / fibres, r.y, sheen);
+        float u = n * TAU + uTime * 0.35;
+        float ph = phi * TAU + uTime * 0.10;
+        vec4 s = vec4(cos(eta) * vec2(cos(u + ph), sin(u + ph)), sin(eta) * vec2(cos(u), sin(u)));
+        vec4 t = vec4(cos(eta) * vec2(-sin(u + ph), cos(u + ph)), sin(eta) * vec2(-sin(u), cos(u)));
+        mat2 turn = rot(0.62 * sin(uTime * 0.17));
+        s.yw = turn * s.yw;  t.yw = turn * t.yw;
+        float k = 1.0 / (1.0 - 0.86 * s.w);
+        vec2  g = gaussian(vec2(q.x, q.y));
+        b.p = (vec3(s.x, s.z, s.y) * k * 1.34 + vec3(g, g.x * g.y) * (0.008 + 0.02 * uChaos)) * uScale;
+        b.v = (vec3(t.x, t.z, t.y) + vec3(s.x, s.z, s.y) * k * 0.86 * t.w) * k * uScale * 0.06;
+        b.heat = 0.06 + 0.90 * abs(fract(phi + 0.13 * torus + uTime * 0.02) * 2.0 - 1.0);
+        float glide = pow(0.5 + 0.5 * cos(u * 2.0 - uTime * 1.3 + phi * TAU * 3.0), 4.0);
+        b.lum = mix(0.36 + 0.90 * glide, 0.13, sheen);
+        b.size = 1.0;
+        b.beta = 0.0;
+        return b;
     }
 
-    // topo5: Lorenz manifold surface: closed-form butterfly parametrization.
-    // A live Lorenz integrator (σ=10, ρ=28, β=8/3) would need ~1000 RK4 steps
-    // per particle per frame, which is infeasible in a vertex shader. Instead we
-    // parametrize the two Lorenz wings as ruled spiral surfaces whose shape
-    // matches the qualitative butterfly geometry: each wing is a rolled spiral
-    // in (r,ψ) that collapses onto its fixed-point locus, and the two wings are
-    // mirror-reflected across the symmetry axis (x ↔ −x, z unchanged).
-    vec3 topo5(float nI, float t, float scl, float ch) {
-        float side  = nI < 0.5 ? -1.0 : 1.0;          // left / right wing
-        float local = abs(nI * 2.0 - 1.0);             // 0..1 within each wing
-        // Radial growth along the spiral arm: slow power curve matches the
-        // Lorenz attractor's denser inner and sparser outer orbits.
-        float r   = scl * (0.28 + 1.15 * pow(local, 0.72));
-        // Spiral angle: 3.2 full turns per wing, slowly precessing with time
-        // so it never stands still, plus a chaos-driven wobble.
-        float psi = local * TAU * 3.2 + t * (0.18 + 0.07 * ch);
-        // Characteristic tilt of the Lorenz wings: ≈ atan(√(ρ−1)/σ) ≈ 0.51 rad,
-        // slowly rocking so the lobes appear to breathe around the saddle.
-        float tilt = 0.51 + 0.12 * sin(t * 0.35);
-        float x  = side * r * cos(psi);
-        float y  = r * sin(psi) * cos(tilt) + scl * (0.50 * local);
-        float z  = r * sin(psi) * sin(tilt);
-        vec3  p  = vec3(x, y - scl * 0.25, z);
-        p += curl(p, t, 0.019) * (ch * scl * 0.07);
-        return p;
+    // ── 6. Lorenz manifold ───────────────────────────────────────────────────────────
+    // Particles ride orbits integrated on the CPU at start-up (src/render/lorenz.js).
+    Body lorenz(float n, vec3 r, vec3 q) {
+        Body b;
+        float ph = fract(n + uTime * 0.026);
+        float at = ph * float(${LORENZ_SAMPLES - 2});
+        int   i = int(at), row = int(r.x * float(${LORENZ_ORBITS}));
+        vec4  p0 = texelFetch(uLorenz, ivec2(i, row), 0);
+        vec4  p1 = texelFetch(uLorenz, ivec2(i + 1, row), 0);
+        vec4  p = mix(p0, p1, at - float(i));
+        vec2  g = gaussian(vec2(r.y, q.x));
+        b.p = (p.xyz * vec3(3.0, 2.35, 2.5) + vec3(g, g.x * g.y) * (0.006 + 0.03 * uChaos)) * uScale;
+        b.v = (p1.xyz - p0.xyz) * uScale * 2.2;
+        // Edge-on, a butterfly is a line. Cancel the field's steady turn and sway instead.
+        mat2 face = rot(-0.70 + 0.42 * sin(uTime * 0.15) - spinAngle());
+        b.p.xz = face * b.p.xz;  b.v.xz = face * b.v.xz;
+        b.heat = 0.50 + 0.42 * tanh(p.x * 2.6) * (0.75 + 0.25 * p.w) + 0.25 * (p.w - 0.35);
+        // Orbits are cut at the end of the texture; fade there so the jump back is unseen.
+        b.lum = (0.34 + 0.60 * p.w) * smoothstep(0.0, 0.015, ph) * smoothstep(1.0, 0.985, ph);
+        b.size = 0.9;
+        b.beta = 0.0;
+        return b;
     }
 
-    vec3 hsl2rgb(vec3 c) {
-        vec3 rgb = clamp(abs(mod(c.x*6.+vec3(0.,4.,2.),6.)-3.)-1.,0.,1.);
-        return c.z + c.y*(rgb-.5)*(1.-abs(2.*c.z-1.));
+    Body body(int shape, float n, vec3 r, vec3 q) {
+        if (shape == 0) return singularity(n, r, q);
+        if (shape == 1) return lotus(n, r, q);
+        if (shape == 2) return tesseract(n, r, q);
+        if (shape == 3) return clifford(n, r, q);
+        if (shape == 4) return hopf(n, r, q);
+        return lorenz(n, r, q);
     }
 
-    vec3 colorize(int pal, float nd, float nI, float t, float isJet, float dW) {
-        float h;
-        if      (pal==0) h=(0.52+nd*.35-t*.08)*dW + (0.08+nI*.12-t*.3)*isJet;
-        else if (pal==1) h=(0.96+nd*.18-t*.08)*dW + (0.12+nI*.18-t*.3)*isJet;
-        else if (pal==2) h=(0.80+nd*.30-t*.08)*dW + (0.48+nI*.20-t*.3)*isJet;
-        else if (pal==3) h=(0.33+nd*.38-t*.07)*dW + (0.68+nI*.25-t*.4)*isJet;
-        else             h=(0.05+nd*.80-t*.10)*dW + (0.60+nI*.20-t*.5)*isJet;
-        return hsl2rgb(vec3(fract(h+10.),
-                            0.92 + 0.08*sin(nI*1000.),
-                            clamp((1.-nd)*dW + isJet*.92, 0.18, 0.92)));
+    vec3 ramp(float x) {
+        float s = clamp(x, 0.0, 1.0) * 4.0;
+        int   i = min(int(s), 3);
+        return mix(uRamp[i], uRamp[i + 1], s - float(i));
     }
 
     void main() {
-        float nI  = aIndex;
-        float t   = uTime * uSpeed * 0.85;
-        float sf  = clamp(uShape, 0.0, 5.0);
-        float sfF = floor(sf), sfFrac = sf - sfF;
+        uint  id = uint(gl_VertexID);
+        vec3  r = hash3(id, 1u), q = hash3(id, 2u), e = hash3(id, 3u);
+        float n = aIndex;
 
-        vec3 p0 = vec3(0.0), p1 = vec3(0.0);
-        float isJet = 0.0, dW = 1.0;
-
-        // Framing. topo1..topo5 are authored with a 90th-percentile radius of
-        // 16 to 25 units, against 144 for the disk and a visible half-height of
-        // about 85 at the default camera. Unscaled, each filled a few percent of
-        // the frame and its particles piled into a white smudge. Scaling the
-        // output (not the scale argument, which also sets the curl frequencies)
-        // keeps every shape's geometry and brings its 90th-percentile radius to
-        // about 48 units at the default scale.
-        const float FIT1 = 3.0, FIT2 = 2.9, FIT3 = 2.8, FIT4 = 3.0, FIT5 = 1.95;
-
-        if (sfF < 1.0) {
-            vec4 r = topo0(nI, t, uScale, uGravity, uJetPower, uChaos);
-            p0 = r.xyz; isJet = r.w; dW = 1.0 - isJet;
-            if (sfFrac > 0.0002) p1 = topo1(nI, t, uScale, uChaos) * FIT1;
-        } else if (sfF < 2.0) {
-            p0 = topo1(nI, t, uScale, uChaos) * FIT1;
-            if (sfFrac > 0.0002) p1 = topo2(nI, t, uScale, uChaos) * FIT2;
-        } else if (sfF < 3.0) {
-            p0 = topo2(nI, t, uScale, uChaos) * FIT2;
-            if (sfFrac > 0.0002) p1 = topo3(nI, t, uScale, uChaos) * FIT3;
-        } else if (sfF < 4.0) {
-            p0 = topo3(nI, t, uScale, uChaos) * FIT3;
-            if (sfFrac > 0.0002) p1 = topo4(nI, t, uScale, uChaos) * FIT4;
-        } else if (sfF < 5.0) {
-            p0 = topo4(nI, t, uScale, uChaos) * FIT4;
-            if (sfFrac > 0.0002) p1 = topo5(nI, t, uScale, uChaos) * FIT5;
-        } else {
-            p0 = topo5(nI, t, uScale, uChaos) * FIT5;
+        Body  b = body(uShapeA, n, r, q);
+        float hole = uShapeA == 0 ? 1.0 : 0.0;
+        float stray = 0.0;
+        if (uMorph > 0.0002) {
+            // Particles leave at different moments and take a curved path, so one shape
+            // comes apart into dust and the next one condenses out of it.
+            Body  c = body(uShapeB, n, r, q);
+            float m = smoothstep(0.0, 1.0, clamp(uMorph * 1.7 - 0.7 * e.x, 0.0, 1.0));
+            stray = 4.0 * m * (1.0 - m);
+            b.p = mix(b.p, c.p, m);  b.v = mix(b.v, c.v, m);
+            b.heat = mix(b.heat, c.heat, m);  b.lum = mix(b.lum, c.lum, m);
+            b.size = mix(b.size, c.size, m);  b.beta = mix(b.beta, c.beta, m);
+            hole = mix(hole, uShapeB == 0 ? 1.0 : 0.0, uMorph);
         }
 
-        vec3 pos = mix(p0, p1, sfFrac);
+        vec3 pos = b.p;
+        float churn = uChaos * (1.0 + uAudioTreble * 0.9);
+        vec3 flow = curl(pos / uScale * 1.15 + 3.1, uTime * 0.7);
+        pos += flow * uScale * (0.085 * churn + 0.55 * stray);
+        pos += curl(pos / uScale * 3.4, uTime * 1.1) * uScale * 0.028 * churn * churn;
+        pos *= 1.0 + uAudioBass * 0.09 + uAudioPulse * 0.04;
 
-        pos += curl(pos, t, 0.018) * (uChaos * uScale * 0.04) * (1.0 + uAudioTreble * 0.8);
-        pos *= 1.0 + uAudioBass * 0.05 + uAudioPulse * 0.025;
+        if (uBirth < 1.0) {
+            // Opening collapse: cold dust spirals in from far outside and lights up.
+            float m = smoothstep(0.0, 1.0, clamp(uBirth * 1.6 - 0.6 * e.y, 0.0, 1.0));
+            float z = e.z * 2.0 - 1.0, a = e.x * TAU, far = uScale * (3.0 + 6.5 * e.y);
+            vec3  dust = vec3(sqrt(1.0 - z * z) * vec2(cos(a), sin(a)), z * 0.6).xzy * far;
+            pos = mix(dust, pos, m);
+            pos.xz = rot((1.0 - m) * 1.9) * pos.xz;
+            b.heat *= mix(0.45, 1.0, m);
+            b.lum *= mix(0.60, 1.0, m);
+            hole *= smoothstep(0.35, 0.95, uBirth);
+        }
 
-        const float TILT = 0.47124;
-        float ct = cos(TILT), st = sin(TILT);
-        vec3 rp = vec3(pos.x, pos.y*ct - pos.z*st, pos.y*st + pos.z*ct);
-        float sp = t * 0.2, csp = cos(sp), ssp = sin(sp);
-        vec3 wp = vec3(rp.x*csp - rp.z*ssp, rp.y, rp.x*ssp + rp.z*csp);
+        // Tilt the field, then let it precess slowly about the vertical.
+        const float TILT = 0.16;
+        mat2 tilt = rot(TILT), spin = rot(spinAngle());
+        pos.yz = tilt * pos.yz;  b.v.yz = tilt * b.v.yz;
+        pos.xz = spin * pos.xz;  b.v.xz = spin * b.v.xz;
 
+        vec3 mv = (modelViewMatrix * vec4(pos, 1.0)).xyz;
+        vec3 vel = mat3(modelViewMatrix) * b.v;
+
+        // Pointer or fingertip: a vortex on the line of sight through it, so every
+        // particle under the cursor responds whatever its depth.
         if (uHandInfl > 0.005) {
-            vec3 dv  = wp - uHandPos;
-            float dl = length(dv);
-            float f  = uHandInfl * uScale * 2.2 / (dl * dl + uScale + 0.001);
-            wp -= (dv / max(dl, 0.001)) * f * 0.35;
+            vec3  hand = (viewMatrix * vec4(uHandPos, 1.0)).xyz;
+            float k = mv.z / min(hand.z, -1.0);
+            vec2  off = mv.xy - hand.xy * k;
+            float reach = uScale * 1.25 * k;
+            float grip = uHandInfl * exp(-dot(off, off) / (reach * reach));
+            mat2  whirl = rot(grip * 1.7);
+            mv.xy = hand.xy * k + whirl * off * (1.0 - 0.42 * grip);
+            vel.xy = whirl * vel.xy;
+            b.lum *= 1.0 + 0.7 * grip;
+            b.heat += 0.16 * grip;
         }
 
-        float dist = length(wp);
-        float nd   = dist / (uScale * 8.0 + 0.001);
-        // Palette cross-fade only runs during the ~420ms swatch transition. Guarding
-        // it avoids evaluating a second full colorize() (a 5-way branch plus hsl2rgb)
-        // for every one of up to 110k vertices on every steady-state frame.
-        vColor = colorize(uPalette, nd, nI, t, isJet, dW);
-        if (uPaletteMix > 0.001) {
-            vColor = mix(vColor, colorize(uPaletteNext, nd, nI, t, isJet, dW), uPaletteMix);
+        // Relativistic beaming: gas coming toward the camera is brighter and hotter.
+        if (b.beta > 0.0) {
+            float toward = dot(normalize(vel), -normalize(mv));
+            float doppler = sqrt(1.0 - b.beta * b.beta) / (1.0 - b.beta * toward);
+            b.lum *= pow(doppler, 3.0);
+            b.heat += 0.22 * (doppler - 1.0);
         }
-        // Mid-band (250-2000 Hz) hue shift: a perceptual luma-preserving rotation
-        // in hue space. dot(vColor, luma) converts to approximate perceptual
-        // luminance; fract keeps the hue angle in [0,1]. This runs only when audio
-        // mid is active, so steady-state (audio off) has zero extra ALU cost.
-        if (uAudioMid > 0.01) {
-            float luma = dot(vColor, vec3(0.299, 0.587, 0.114));
-            float sat  = clamp(luma * 1.85, 0.18, 0.92);
-            vColor = hsl2rgb(vec3(fract(luma + uAudioMid * 0.14 + 10.0), sat, sat));
-        }
-        vEnergy = 0.8 + isJet * 2.2 + (1.0 - clamp(nd,0.,1.)) * 1.3 + uAudioPulse * 1.6 + uAudioTreble * 0.4;
-        vTwinkle= 0.78 + 0.22 * sin(uTime * (2.5 + aSeed * 4.5) + aSeed * 62.83);
 
-        vec4 mv = modelViewMatrix * vec4(wp, 1.0);
-        // projectionMatrix[1][1] == 1/tan(fov/2); combined with viewport height this
-        // gives a physically correct perspective size that tracks FOV and window size.
-        float psScale = projectionMatrix[1][1] * uViewportHeight * 0.32;
-        gl_PointSize = clamp(vEnergy * uPSize * uCoverage * (psScale / max(-mv.z, 1.0)), 0.6 * uPixel, 42.0 * uPixel);
-        gl_Position  = projectionMatrix * mv;
+        // Bend the light. A share of the particles shows the second image instead.
+        float radius = uScale * hole, magnified = 1.0;
+        if (radius > 0.01) {
+            vec3  centre = (modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+            // Not the jets: seen from the side their second image is a stub at each pole.
+            float second = step(0.86, e.z) * step(0.10, r.z);
+            vec3  bent = lensed(mv, centre, radius, second, magnified);
+            float ignored;
+            vel = lensed(mv + vel, centre, radius, second, ignored) - bent;
+            mv = bent;
+        }
+
+        float px = projectionMatrix[1][1] * uViewportHeight * 0.5 / max(-mv.z, 1.0);
+        // Sprites grow with the shape, a little slower than it does, so a large one stays full.
+        float minor = 0.115 * uPSize * uCoverage * b.size * pow(uScale / 18.0, 0.8) * px;
+        float drawn = clamp(minor, 0.60 * uPixel, 4.5 * uPixel);
+        // Screen-space streak: the velocity's component across the line of sight.
+        vec2  streak = (vel.xy - mv.xy * (vel.z / min(mv.z, -1.0))) * px;
+        float stretch = length(streak);
+        float major = clamp(sqrt(drawn * drawn + stretch * stretch), drawn, drawn * uStretch);
+        float shrink = min(minor / drawn, 1.0);
+
+        b.heat += uAudioMid * 0.22;
+        float spark = 0.80 + 0.20 * sin(uTime * (3.0 + 6.0 * e.x) + e.y * TAU);
+        // One particle in sixty is an ember: larger and brighter, for scale and sparkle.
+        float ember = step(0.984, e.y);
+        float light = b.lum * magnified * spark * shrink * shrink * drawn / major;
+        light *= (1.0 + 3.5 * ember) * (1.0 + uAudioPulse * 0.55 + uAudioTreble * 0.15);
+        vLight = ramp(b.heat) * light;
+        vSprite = vec4(stretch > 0.01 ? streak / stretch : vec2(1.0, 0.0), 1.0, major / drawn);
+
+        gl_PointSize = 4.4 * major;
+        gl_Position = magnified > 0.0 && mv.z < -0.5 ? projectionMatrix * vec4(mv, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
     }
 `;
 
 export const PARTICLE_FRAGMENT_SHADER = /* glsl */`
-    #ifdef GL_FRAGMENT_PRECISION_HIGH
     precision highp float;
-    #else
-    precision mediump float;
-    #endif
-    varying vec3  vColor;
-    varying float vEnergy, vTwinkle;
+    in vec3 vLight;
+    flat in vec4 vSprite;
+    out vec4 fragColor;
 
     void main() {
-        vec2  coord = gl_PointCoord - 0.5;
-        float d     = length(coord);
-        // No discard, no conditional branch: beyond d = 0.5 all three falloffs are
-        // already zero, so the additive blend contributes nothing and the write is
-        // a no-op. discard (or an explicit early-out if) would disable Early-Z and
-        // framebuffer compression on tile-based mobile GPUs -- the only thing worse
-        // than a zero write is preventing the hardware from skipping it.
-        float core  = 1.0 - smoothstep(0.0, 0.14, d);
-        float inner = 1.0 - smoothstep(0.0, 0.28, d);
-        float halo  = 1.0 - smoothstep(0.0, 0.50, d);
-
-        vec3 col = vColor * (core * (1.0 + vEnergy * 1.4) * 2.2 + inner * 1.1 + halo * 0.4);
-        col += vec3(-0.04, -0.01, 0.07) * core * 0.35;
-
-        float alpha = (core * 0.95 + inner * 0.55 + halo * 0.3) * vTwinkle;
-        gl_FragColor = vec4(col, alpha);
+        // An oriented Gaussian. The window reaches zero inside the sprite, so there is no
+        // hard edge to see and no need for discard, which would switch off the framebuffer
+        // compression tile-based mobile GPUs depend on.
+        vec2  p = (gl_PointCoord - 0.5) * vec2(4.4, -4.4);
+        vec2  s = vec2(dot(p, vSprite.xy), dot(p, vec2(-vSprite.y, vSprite.x)) * vSprite.w);
+        float window = max(0.0, 1.0 - dot(p, p) * 0.2066);
+        fragColor = vec4(vLight * exp(-0.5 * dot(s, s)) * window, 1.0);
     }
 `;
