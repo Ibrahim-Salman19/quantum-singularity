@@ -1,0 +1,4 @@
+# The browser checks these files against hashes in the import map, and the CSP pins the
+# import map itself. Converting line endings on a Windows checkout would break both.
+vendor/** -text linguist-vendored
+index.html text eol=lf
