@@ -2,9 +2,22 @@
 
 ## [Unreleased]
 
+### The picture, rebuilt
+- **A black hole that bends light**: the disk, the stars and a new nebula backdrop go through one gravitational lens. The far side of the disk stands up over the shadow, a photon ring closes around it, and the side turning toward you is brighter.
+- **Shapes that match their names**: the lotus has petals, the tesseract has its 32 edges and 24 faces, the Clifford attractor is the iterated map, the Hopf fibration is made of linked circles, and the Lorenz butterfly is integrated instead of drawn from a formula that resembled it.
+- **Colour that survives density**: rendering is half-float and linear, each particle carries a fixed amount of light at any size, and the tone map keeps hue. The 8-bit targets of 6.0.0 stopped the white-out by clipping; this removes its cause.
+- **New palettes**: five authored ramps from cold to hot replace the hue-rotated ones. Changing palette fades from the colours on screen.
+- **The pointer winds the field into a vortex.** Before, it moved particles by 0.6 units at most, on a field about 200 across.
+- **Direct morphs**: a shape dissolves into dust and the next one condenses from it, straight from any shape to any other. It used to run through every shape in between.
+- **An opening**: cold dust falls in and lights up over three seconds. Skipped under `prefers-reduced-motion`.
+- **Beats send a wave** outward through the shape, inside the same limit of three a second.
+- **Shapes fit a phone held upright**: the camera steps back on tall screens.
+- **Smaller vision panel** until the camera is on.
+- **README loop, screenshot and sharing card** show the new picture. `scripts/capture-media.mjs` now makes the card too.
+
 ### Changed
 - **Live address**: the site moved to https://quantumsingularity.vercel.app/.
-- **Three.js is served from the site itself**: the 13 files it loads are committed in `vendor/` instead of coming from jsdelivr. The page no longer needs a second host to work, and on load it contacts only its own origin and Google Fonts. The old import map also hashed only 7 of the 13 files, leaving out `three.core.js`, the largest. `npm run vendor` updates the version, the hashes and the CSP together.
+- **Three.js is served from the site itself**: the 11 files it loads are committed in `vendor/` instead of coming from jsdelivr. The page no longer needs a second host to work, and on load it contacts only its own origin and Google Fonts. The old import map also hashed only some of the files, leaving out `three.core.js`, the largest. `npm run vendor` updates the version, the hashes and the CSP together.
 - **Legible interface**: most text was between 6 and 10 px. Labels are now at least 10 px and reading text 11 to 13 px, the faint grey is lighter, and the title has a dark backing so it stays readable over a bright field.
 - **Save image (`S`)** now saves what is on screen, bloom included, at up to twice the window size. It used to render a separate scene without bloom and with points at half size.
 - **Pause** stops the field, not the page: a paused field can be turned, zoomed and recoloured.
@@ -17,6 +30,7 @@
 - **Camera start depended on one CDN**: the unpkg mirror for the MediaPipe runtime could never be reached, so any jsdelivr failure stopped hand tracking. Each mirror is now tried through the whole start-up, and a host that hangs is skipped after 12 seconds.
 - **No controls on tablets**: an iPad Pro or Galaxy Tab got neither the control panel nor the button that opens it. The same happened to a desktop window opened narrow and then widened.
 - **Quality stuck at the lowest step**: under a 30 FPS cap (battery savers) the governor lowered the resolution to the minimum, gained nothing and never recovered. On hardware just short of the target it kept switching back and forth.
+- **Sliders made the field jump**: positions were computed from time multiplied by speed, so after a minute a small change of Time Warp or Spacetime Warp threw every particle somewhere else.
 - **Zoom sprang back** to the default distance after every scroll or pinch.
 - **Shortcuts stopped working** as soon as a slider had been used.
 - **Saving 16 pictures destroyed the field**: each opened a new WebGL context, and browsers drop the oldest.
@@ -31,7 +45,7 @@
 
 ### Added
 - **Pause, Copy link, Save image and Reset buttons** in the control panel. These were keyboard-only, so phones and tablets had no way to use them.
-- **Tests**: 17 unit tests and 22 browser tests (`controls`, `layout` and `boot` specs, and additions to `url-state`, `visibility-suspend` and `camera-pipeline`) covering everything above except the GPU timer, which needs real hardware.
+- **Tests**: 35 unit tests and 30 browser tests covering the changes above, except the GPU timer, which needs real hardware. `exposure.spec.ts` now looks at all six shapes, at the parts of the black hole, at what the pointer does and at the fit on a phone.
 - **Static audit**: 13 checks. It now recomputes the hashes of the vendored files, compares them with the npm release, checks that the script and stylesheet agree on the layout breakpoint, and checks that every spec file runs in CI.
 - **End-to-end hand test**: the fake camera shows a photo of a V sign, and the test requires a confirmed VICTORY. The camera test before it only checked the no-hand state.
 

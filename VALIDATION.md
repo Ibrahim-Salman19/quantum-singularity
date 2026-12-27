@@ -12,8 +12,8 @@ Every number in this report was produced by the commands shown. Performance figu
 | Layer | Command | Result |
 | :--- | :--- | :--- |
 | Static audit | `npm run test:static` | 13 / 13 checks pass |
-| Unit | `npm run test:unit` | 155 / 155 pass; 99.81 % lines, 95.15 % branches, 100 % functions |
-| Browser | `npm run test:e2e` | 114 / 114 pass |
+| Unit | `npm run test:unit` | 173 / 173 pass; 99.89 % lines, 95.48 % branches, 100 % functions |
+| Browser | `npm run test:e2e` | 122 / 122 pass |
 
 CI (`.github/workflows/ci.yml`) runs the audit and the unit layer in parallel. Both gate two browser jobs: `test:fast` (logic, DOM, layout, loading, onboarding) and `test:gpu` (WebGL, controls, camera, audio, CSP, exposure). Together the jobs cover all 20 spec files, and the audit fails if a new one is left out.
 
@@ -51,10 +51,13 @@ CI (`.github/workflows/ci.yml`) runs the audit and the unit layer in parallel. B
 | `core/device-profile.js` | 100.00 | 98.85 | 100.00 |
 | `core/math.js` | 100.00 | 96.30 | 100.00 |
 | `core/quality-governor.js` | 100.00 | 98.04 | 100.00 |
+| `core/shape-morph.js` | 100.00 | 95.65 | 100.00 |
 | `gesture/classifier.js` | 99.26 | 88.61 | 100.00 |
 | `gesture/state-machine.js` | 100.00 | 95.00 | 100.00 |
+| `render/lorenz.js` | 100.00 | 100.00 | 100.00 |
+| `render/palettes.js` | 100.00 | 100.00 | 100.00 |
 | `state/share-link.js` | 100.00 | 100.00 | 100.00 |
-| **All logic modules** | **99.81** | **95.15** | **100.00** |
+| **All logic modules** | **99.89** | **95.48** | **100.00** |
 
 Unit coverage measures the DOM-free modules. `src/main.js` (renderer, UI and device lifecycles) and the GLSL are exercised by the browser layer instead.
 
@@ -62,7 +65,7 @@ Unit coverage measures the DOM-free modules. `src/main.js` (renderer, UI and dev
 
 ## 3. Browser tests
 
-114 Playwright tests across 20 files, on headless Chromium. The camera tests use Chromium's fake video device, and the WebGL tests use SwiftShader.
+122 Playwright tests across 20 files, on headless Chromium. The camera tests use Chromium's fake video device, and the WebGL tests use SwiftShader.
 
 | File | Tests | Covers |
 | :--- | ---: | :--- |
@@ -85,7 +88,7 @@ Unit coverage measures the DOM-free modules. `src/main.js` (renderer, UI and dev
 | `hand-gesture.spec.ts` | 1 | a photo of a V sign on the fake camera is recognised as VICTORY |
 | `shader-compile.spec.ts` | 1 | every shader compiles and links under WebGL 2 |
 | `csp.spec.ts` | 1 | the app boots under the exact production headers with zero `securitypolicyviolation` events |
-| `exposure.spec.ts` | 1 | the 110K-particle tier, rendered at a fixed simulated moment, has under 15 % near-white pixels and over 30 % dark ones |
+| `exposure.spec.ts` | 9 | each of the six shapes at the 110K tier: under 2 % near-white pixels, over 40 % dark, over 2 % lit, coloured rather than grey; the black hole has a dark shadow, a lensed arc above it and a brighter approaching side; the pointer moves the field; the shape fits across a phone |
 
 **Refactor parity (6.0.0).** The full suite was run on the original single-file app (`ae65666`) and on this branch on the same machine:
 - Original: 83 / 83 passed, 24.8 min.
@@ -95,12 +98,14 @@ The seven new tests are the onboarding and CSP specs.
 
 **Negative control.** To check that `csp.spec.ts` can fail, one character of the import-map hash in `vercel.json` was corrupted. The test then failed with a `script-src` violation, as it should.
 
-`exposure.spec.ts` was run twice against the code before the fix (commit `2949b36`) and twice after it, on the same machine with the clock paused at the same simulated moment. Both runs of each build agreed to within 0.2 percentage points:
+`exposure.spec.ts` renders with the clock paused at a fixed simulated moment, so the picture does not depend on how fast the machine is. On the black hole it measures luminance at four places:
 
-| Build | Near-white pixels | Dark pixels | Mean luminance | Result |
-| :--- | ---: | ---: | ---: | :--- |
-| Before (half-float targets, fixed point size) | 44.3 % | 2.4 % | 0.80 | fails |
-| After (8-bit targets, coverage-scaled points) | 0.0 % | 49.9 % | 0.29 | passes |
+| Place | Luminance | Test requires |
+| :--- | ---: | :--- |
+| Inside the shadow | 0.073 | under 0.08 |
+| Lensed arc above it | 0.411 | over three times the shadow |
+| Disk, side turning away | 0.367 | |
+| Disk, side turning toward the viewer | 0.748 | over 1.15 times the side turning away |
 
 ---
 
@@ -116,7 +121,9 @@ Each is pinned by a test marked `REGRESSION` (unit) or by the browser test named
 | Single-frame gesture confirm | at 8-9 Hz inference one misread frame triggered a gesture | one 125 ms sample exceeded the 85 ms confirmation window; contributions are now capped at 0.75 × the window |
 | Share link resets topology | links without `t` always opened the first shape | `Number(null) === 0` passed the range check |
 | Docs 404 in production | every markdown link in `llms.txt` and the sitemap returned 404 | `.vercelignore` excluded `*.md` (caught by the deploy-set audit) |
-| Higher tiers washed out to white | every visitor above the minimal tier saw a flat white disk instead of the accretion structure | additive particles summed far past display white on half-float targets, and coverage grew with the particle count; pinned by `exposure.spec.ts` and a `REGRESSION` unit test |
+| Higher tiers washed out to white | every visitor above the minimal tier saw a flat white disk instead of the accretion structure | additive particles summed far past display white on half-float targets, and coverage grew with the particle count. First fixed with 8-bit targets, now with light-conserving sprites and a tone map that keeps hue; pinned by `exposure.spec.ts` |
+| The pointer did almost nothing | the main way to interact moved particles by 0.6 units at most, on a field about 200 across | the pull was divided by the squared distance to a point in space, which few particles are near; it is now a vortex along the line of sight, pinned by `exposure.spec.ts` |
+| Sliders made the field jump | after a minute, a small change of speed threw every particle somewhere else | positions were computed from time × speed instead of accumulating |
 | Dead page when a CDN stalled | no controls worked and nothing said why | Three.js came from a CDN and the page had no timeout; it is now vendored, and `boot.spec.ts` covers stalled and failed downloads |
 | Tablets had no controls | on an iPad Pro or Galaxy Tab neither the control panel nor the button that opens it was shown | the script tested for a touch screen, the stylesheet for a narrow one |
 | Quality stuck at the lowest step | under a 30 FPS cap the governor dropped to minimum resolution and stayed there | it assumed a low frame rate always means a slow GPU; pinned in `quality-governor.test.js` |

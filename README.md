@@ -5,7 +5,7 @@
 **A particle field you play with your hands.**
 
 Up to 110,000 GPU particles that follow your gestures through the webcam, pulse with your music,<br>
-and drift under your mouse, all computed in the browser and with nothing uploaded.
+and swirl around your mouse, all computed in the browser and with nothing uploaded.
 
 [**▶ Open the live demo**](https://quantumsingularity.vercel.app/) &nbsp;·&nbsp; [How it works](#how-it-works) &nbsp;·&nbsp; [Architecture](./ARCHITECTURE.md) &nbsp;·&nbsp; [Validation report](./VALIDATION.md)
 
@@ -14,7 +14,7 @@ and drift under your mouse, all computed in the browser and with nothing uploade
 ![WebGL 2](https://img.shields.io/badge/WebGL-2-5a6b73.svg)
 ![No build step](https://img.shields.io/badge/build-none-5a6b73.svg)
 
-<img src="./docs/media/hero.gif" alt="The particle field morphing from an accretion disk into a Hopf fibration and a 4D tesseract, then back to the disk" width="480">
+<img src="./docs/media/hero.gif" alt="A black hole with a lensed accretion disk dissolves into a lotus, a Clifford attractor and a Lorenz butterfly, then forms again" width="480">
 
 <sub>720p loop: <a href="./docs/media/hero.mp4">MP4</a> · <a href="./docs/media/hero.webm">WebM</a></sub>
 
@@ -24,7 +24,7 @@ and drift under your mouse, all computed in the browser and with nothing uploade
 
 ## Try it in 30 seconds
 
-1. **Open the [live demo](https://quantumsingularity.vercel.app/)** and move your mouse (or drag a finger). The field bends toward you.
+1. **Open the [live demo](https://quantumsingularity.vercel.app/)** and move your mouse (or drag a finger). The field winds up around it.
 2. **Click "Enable hand control"** and raise a hand to the webcam:
 
    | Gesture | Effect |
@@ -33,8 +33,8 @@ and drift under your mouse, all computed in the browser and with nothing uploade
    | ✋ Open palm | Move your hand closer or further to zoom |
    | ✌️ Victory | Slide sideways to add turbulence |
 
-3. **Click "Enable microphone"** and play some music. Bass swells the field, mids shift its colour, treble roughens it and beats flash it, at most three times a second.
-4. **Press `1`-`6`** to morph between six mathematical shapes, `F` for a clean full-screen view and `H` for the guide.
+3. **Click "Enable microphone"** and play some music. Bass swells the field, mids warm its colour, treble roughens it, and each beat sends a bright wave outward, at most three times a second.
+4. **Press `1`-`6`** to morph between six shapes (a lensing black hole, a lotus, a tesseract, the Clifford attractor, the Hopf fibration and the Lorenz attractor), `F` for a clean full-screen view and `H` for the guide.
 
 Camera and microphone are opt-in. Video and audio are analysed on your device and never leave the browser.
 
@@ -46,11 +46,13 @@ Camera and microphone are opt-in. Video and audio are analysed on your device an
 
 | | |
 | :--- | :--- |
+| **A black hole that bends light** | The accretion disk, the stars and the nebula behind them go through the same gravitational lens, so the far side of the disk stands up over the shadow and a photon ring closes around it. The side turning toward you is brighter, as Doppler beaming predicts. |
+| **Shapes that are what they are called** | The Clifford attractor is the iterated map, the Lorenz butterfly is integrated with Runge-Kutta, the Hopf fibres are linked circles from S³, and the tesseract has its 32 edges and 24 faces. |
 | **On-device ML, fused with geometry** | MediaPipe's gesture model is blended with a hand-written landmark classifier, weighted by how well the palm faces the camera, then debounced by a time-based state machine. |
-| **Zero CPU particle work** | The particle field has no position buffer. Every position is computed in the vertex shader from a shuffled index, so the CPU uploads nothing per frame. |
+| **Zero CPU particle work** | The particle field has no position buffer. Every position is computed in the vertex shader from a shuffled index and a hash of its number, so the CPU uploads nothing per frame. |
 | **Frame-rate independent everywhere** | Smoothing, debouncing and easing run on elapsed seconds, not frame counts, and behave the same at 30 Hz and 144 Hz. This is pinned by tests at 30/60/120/144 Hz. |
 | **Adapts to the device** | GPU and device probing picks a tier at boot (software renderer, integrated or discrete GPU), then pixel ratio and particle count follow the measured frame time. Quality is only given up while that actually makes the display faster. |
-| **Tested like a product** | 155 unit tests (99.8 % line coverage of the logic modules), 114 browser tests in headless Chromium, and a 13-check static audit, all gated in CI. |
+| **Tested like a product** | 173 unit tests (99.8 % line coverage of the logic modules), 122 browser tests in headless Chromium, and a 13-check static audit, all gated in CI. |
 | **Locked-down delivery** | Strict CSP with no `'unsafe-inline'` script, `sha384` hashes on every library module, HSTS and a same-origin camera/microphone policy. A browser test boots the app under the exact production headers. |
 | **No build step** | Native ES modules and an import map. Three.js is committed in `vendor/`, so the repository is the deployable site and runs without any CDN. |
 
@@ -72,8 +74,8 @@ flowchart LR
     sm --> uni[Shader uniforms]
     dsp --> uni
     mouse --> uni
-    uni --> vs[Vertex shader<br/>6 procedural topologies]
-    vs --> bloom[Bloom] --> cine[Cinematic grade<br/>CA, vignette, grain] --> out[sRGB output]
+    uni --> vs[Vertex shader<br/>6 shapes, gravitational lens]
+    vs --> bloom[Bloom<br/>HDR] --> cine[Final pass<br/>tone map, CA, vignette, grain] --> out[sRGB output]
     tier[Device tier +<br/>frame-time governor] -.-> vs
     tier -.-> bloom
 ```
@@ -82,9 +84,13 @@ All three inputs end up as a handful of uniforms on one shader. The CPU's job ea
 
 ### Engineering notes
 
-**Positions are never computed on the CPU.** Each particle carries only a shuffled index, a seed and a jet polarity. The vertex shader turns these into a position for the current topology, morph progress, gravity, chaos, hand attractor and audio level. Dropping the usual `N × 3` position buffer removed 1.3 MB of data that was being bound on every draw.
+**Positions are never computed on the CPU.** Each particle carries only a shuffled index; everything else that is random about it comes from an integer hash of its vertex number. The vertex shader turns these into a position, a velocity, a temperature and a brightness for the current shape, morph progress, chaos, pointer and audio level. Dropping the usual `N × 3` position buffer removed 1.3 MB of data that was being bound on every draw.
 
-**Quality reductions are invisible.** Every topology maps index to radius monotonically, so trimming the draw range under load used to cut the outer edge off the disk. The index buffer is shuffled once with a seeded Fisher-Yates, which decorrelates buffer order from position: drawing fewer particles now thins the field evenly.
+**Light is counted, not guessed.** Particles are added together in half-float linear light, so a dense region can be many times brighter than the display. Two rules keep that from turning into a white blob. Each sprite carries a fixed amount of light: one that would be smaller than a pixel is drawn larger and dimmer, and a streak is dimmed by how far it is stretched, so brightness means density at every zoom level, resolution and particle budget. And the tone map works on the brightest channel and lets the other two follow, so dense regions get brighter without losing their colour. A test renders all six shapes at the 110,000-particle tier and fails if they wash out, fill the frame or go grey.
+
+**The lens is a real one, with its limits marked.** Each particle behind the hole is moved to where a thin gravitational lens would show it, and brightened by how much that image is stretched. About one in seven shows the second image instead, which piles up into the photon ring. The formula is a weak-field one and is wrong close to the hole, so second images are placed just outside the shadow rather than where it would put them. [`lens.js`](./src/render/shaders/lens.js) says exactly what is physics and what is not.
+
+**Quality reductions are invisible.** The index sets where a particle sits along its shape, so trimming the draw range under load used to cut the outer edge off the disk. The index buffer is shuffled once with a seeded Fisher-Yates, which decorrelates buffer order from position: drawing fewer particles now thins the field evenly.
 
 **Gesture recognition fuses two independent signals.** The neural classifier is accurate on canonical poses but knows only a fixed label set. The geometric classifier (joint angles, finger straightness, palm-normal quality) is orientation-invariant and degrades gracefully. They are blended with a weight that tracks how reliably the palm normal can be estimated, then pass through a state machine with separate activate, switch, hold and release thresholds. A one-frame spike cannot trigger a gesture, and a flickering challenger cannot block a release.
 
@@ -93,10 +99,9 @@ All three inputs end up as a handful of uniforms on one shader. The CPU's job ea
 **Audio uses an adaptive noise floor.** Band boundaries (80 / 250 / 2000 / 8000 Hz) are mapped to FFT bins once per stream. Beat detection compares bass energy to a slow running average of itself, so it works on a quiet podcast and a loud track without a sensitivity slider.
 
 **Correctness details that only show up under scrutiny:**
-- **Golden angle.** The phyllotaxis spiral uses the true golden angle, 2.39996 rad. It used to scale 137.5° by τ, a different constant, which produced a subtly wrong spiral.
-- **Film grain.** Grain is applied in gamma-encoded space. Added to linear values, it turned into blocky noise in the shadows after the sRGB encode.
-- **Brightness that scales with the GPU.** Particles blend additively, so a bigger particle budget used to mean more light: the 82K and 110K tiers summed the inner disk to many times display white on half-float targets, and it rendered as a flat white glow. Composer targets are now 8-bit on every tier, and point size shrinks with the square root of the drawn count so screen coverage stays constant. A faster GPU now buys finer detail, not a brighter blur.
-- **Draw-call counter.** `EffectComposer` renders once per pass, and `renderer.info` resets on each render, so the naive draw-call readout showed only the last pass (1 instead of 17). The render loop now owns the reset.
+- **Clocks that are integrated.** Orbits used to be computed as time × speed, so nudging the speed slider after a minute threw every particle to a new place. The field now accumulates its own time and orbital phase, and a slider changes only what happens next.
+- **Film grain.** Grain and dither are applied after the sRGB encode, where equal steps look equal. Added to linear values, grain turned into blocky noise in the shadows. The dither, one 8-bit step, keeps wide glows from showing rings.
+- **Draw-call counter.** `EffectComposer` renders once per pass, and `renderer.info` resets on each render, so the naive draw-call readout showed only the last one. The render loop now owns the reset.
 - **Point size.** Point size comes from the projection matrix and the drawing-buffer height, so perspective scaling tracks the field of view and the window size.
 
 The in-app **Build** panel (`B`) and **Stats** readout (`P`, which shows GPU time and draw calls) present the same material to visitors who never open the source.
@@ -108,8 +113,8 @@ The in-app **Build** panel (`B`) and **Stats** readout (`P`, which shows GPU tim
 | Layer | What runs | Where |
 | :--- | :--- | :--- |
 | **Static audit** | 13 checks, including: JS syntax, module graph (imports resolve to real exports), every `getElementById` target exists, the vendored Three.js files match their import-map hashes and the npm release, strict-CSP hash of the import map, topology bindings, every spec file runs in CI, and every deployed reference exists and is not excluded from the deploy | `npm run test:static` |
-| **Unit** | 155 tests on the pure logic modules (gesture classifier, fusion and state machine, audio DSP, device tiering, quality governor, share links, maths), with coverage thresholds enforced: 99.8 % lines, 95.2 % branches, 100 % functions | `npm run test:unit` |
-| **Browser** | 114 Playwright tests on headless Chromium with SwiftShader: real camera pipeline with a fake device, shader compilation, an exposure check that fails if the largest tier renders white, modal focus traps, keyboard map, layout from phone to desktop, stalled and failed downloads, first-run flow, tab-hide teardown, and the full app under the production CSP | `npm run test:e2e` |
+| **Unit** | 173 tests on the pure logic modules (gesture classifier, fusion and state machine, audio DSP, device tiering, quality governor, morph timing, palettes, Lorenz integration, share links, maths), with coverage thresholds enforced: 99.8 % lines, 95.4 % branches, 100 % functions | `npm run test:unit` |
+| **Browser** | 122 Playwright tests on headless Chromium with SwiftShader: real camera pipeline with a fake device, shader compilation, checks that each shape at the largest tier is neither washed out nor grey, that the black hole has a dark shadow, a lensed arc and a brighter approaching side, modal focus traps, keyboard map, layout from phone to desktop, stalled and failed downloads, first-run flow, tab-hide teardown, and the full app under the production CSP | `npm run test:e2e` |
 
 CI runs the audit and unit tests first, then the browser suites in parallel. Writing the unit layer found real bugs, each now pinned by a regression test:
 
@@ -160,12 +165,15 @@ src/
   core/math.js             frame-rate-independent easing, One-Euro filter, seeded LCG
   core/device-profile.js   GPU/device classification → quality tier and budgets
   core/quality-governor.js when to trade resolution for frame rate, and when not to
+  core/shape-morph.js      which two shapes are on screen and how far between them
   gesture/classifier.js    landmark geometry scoring + neural/geometry fusion
   gesture/state-machine.js EMA + hysteresis gesture debouncer
   audio/dsp.js             FFT band mapping, band levels, onset detection
   state/share-link.js      URL-hash scene serialisation and validation
-  render/shaders/          particle field and cinematic post-processing GLSL
-vendor/three-0.185.1/      the 13 Three.js files the site loads, unmodified (npm run vendor)
+  render/palettes.js       five-stop colour ramps and the sRGB to linear conversion
+  render/lorenz.js         Runge-Kutta orbits, stored in a texture at start-up
+  render/shaders/          particles, gravitational lens, stars, nebula, final pass (GLSL)
+vendor/three-0.185.1/      the 11 Three.js files the site loads, unmodified (npm run vendor)
 tests/
   unit/                    node --test suites for every src/ logic module
   fixtures/hand-poses.mjs  synthetic 21-landmark hand poses
