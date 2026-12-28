@@ -1136,7 +1136,7 @@ function applyGesture(g, lm, ts, handScale, dt) {
 function handHint(raised, bounds, handScale) {
     if (raised < RAISED) return 'Raise your hand';
     if (bounds.x < 0.01 || bounds.x + bounds.width > 0.99 || bounds.y < 0.01) return 'Center your hand';
-    if (handScale < 0.045) return 'Come closer';
+    if (handScale < 0.06) return 'Come closer';
     return null;
 }
 
@@ -1154,6 +1154,9 @@ const attention = createAttention();
 const BLUR_GRACE_MS = 250;
 const lastScores = { ...NO_SCORES };
 let lastSeenMs = -Infinity;
+// A hand that is never found is mostly far away or against the light.
+const UNFOUND_MS = 6000;
+let searchingSinceMs = null;
 
 function handleGestureResult(res, nowMs = performance.now()) {
     if (neuralState !== 'on') return;
@@ -1172,7 +1175,8 @@ function handleGestureResult(res, nowMs = performance.now()) {
     if (geom) {
         Object.assign(lastScores, fuseGestureScores(geom, mediaPipeGestureScores(res.gestures?.[0])));
         lastSeenMs = nowMs;
-    }
+        searchingSinceMs = null;
+    } else searchingSinceMs ??= nowMs;
     // Only for a gesture already confirmed: one stray frame must not confirm one.
     const scores = geom || (prevConfG && nowMs - lastSeenMs <= BLUR_GRACE_MS) ? lastScores : NO_SCORES;
     const { gesture, bestName, bestScore } = updateGestureTemporal(scores, nowMs);
@@ -1198,7 +1202,7 @@ function handleGestureResult(res, nowMs = performance.now()) {
             aimCursor(lm);
         } else {
             setGestureName('NO HAND');
-            setNeuralStatus('Show your hand', 'var(--warning)');
+            setNeuralStatus(nowMs - searchingSinceMs < UNFOUND_MS ? 'Show your hand' : 'Come closer or add light', 'var(--warning)');
         }
         wantAutoRotate = !reducedMotionQuery.matches;
         isZoomingActive = false;
@@ -1484,6 +1488,7 @@ function stopCameraTracks({ disposeBackend = true } = {}) {
     resetGestureDynamics();
     attention.reset();
     lastSeenMs = -Infinity;
+    searchingSinceMs = null;
     inferenceErrors = 0;
     prevConfG = null;
     lastGestureTickMs = 0;

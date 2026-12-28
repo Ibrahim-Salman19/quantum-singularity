@@ -12,7 +12,7 @@ Every number in this report was produced by the commands shown. Performance figu
 | Layer | Command | Result |
 | :--- | :--- | :--- |
 | Static audit | `npm run test:static` | 13 / 13 checks pass |
-| Unit | `npm run test:unit` | 233 / 233 pass; 100 % lines, 96.56 % branches, 100 % functions |
+| Unit | `npm run test:unit` | 235 / 235 pass; 100 % lines, 96.56 % branches, 100 % functions |
 | Browser | `npm run test:e2e` | 135 / 135 pass |
 
 CI (`.github/workflows/ci.yml`) runs the audit and the unit layer in parallel. Both gate two browser jobs: `test:fast` (logic, DOM, layout, loading, onboarding) and `test:gpu` (WebGL, controls, camera, audio, CSP, exposure). Together the jobs cover all 20 spec files, and the audit fails if a new one is left out.
@@ -55,7 +55,7 @@ CI (`.github/workflows/ci.yml`) runs the audit and the unit layer in parallel. B
 | `core/stage.js` | 100.00 | 100.00 | 100.00 |
 | `core/gaussian.js` | 100.00 | 100.00 | 100.00 |
 | `gesture/attention.js` | 100.00 | 100.00 | 100.00 |
-| `gesture/classifier.js` | 100.00 | 90.67 | 100.00 |
+| `gesture/classifier.js` | 100.00 | 90.79 | 100.00 |
 | `gesture/controls.js` | 100.00 | 100.00 | 100.00 |
 | `gesture/delegate-trial.js` | 100.00 | 100.00 | 100.00 |
 | `gesture/recognizer.js` | 100.00 | 94.29 | 100.00 |
@@ -117,31 +117,32 @@ The seven new tests are the onboarding and CSP specs.
 
 Synthetic hands agree with whoever drew them, so the classifier was also measured on photographs: the [HaGRID 30k sample](https://huggingface.co/datasets/cj-mills/hagrid-sample-30k-384p) (CC BY-SA 4.0), run through the same MediaPipe model the site loads. The limits in `classifier.js` were set on 2,880 photographs and checked on 2,880 others. The photographs are not in this repository, and this is not part of CI.
 
-| Held-out photographs | Before | Now |
+| Held-out photographs, 160 hands each | Before | Now |
 | :--- | ---: | ---: |
-| Point | 94 % | 95 % |
-| Open palm, fingers apart | 97 % | 99 % |
-| Open palm, fingers together | 76 % | 100 % |
-| Open palm, back of the hand | 34 % | 100 % |
-| V sign | 97 % | 99 % |
-| V sign, back of the hand | 22 % | 99 % |
-| **Right gesture, all 858 hands** | **70.0 %** | **98.7 %** |
-| Some gesture seen in another hand shape, 1,580 hands (lower is better) | 2.3 % | 4.5 % |
+| Point | 79 % | 83 % |
+| Open palm, fingers apart | 91 % | 94 % |
+| Open palm, fingers together | 71 % | 93 % |
+| Open palm, back of the hand | 29 % | 88 % |
+| V sign | 86 % | 89 % |
+| V sign, back of the hand | 20 % | 90 % |
+| **Right gesture, all 960 hands** | **62.6 %** | **89.6 %** |
+| Right gesture, only the hands MediaPipe finds | 70.0 % of 858 | 97.9 % of 878 |
+| Some gesture seen in another hand shape (lower is better) | 2.3 % of 1,580 | 3.2 % of 1,613 |
 
 What this does and does not say:
-- It counts hands MediaPipe found. It did not find 11 % of the gesturing hands, and nothing here changes that.
-- The last row got worse. Most of it is three raised fingers, read as a palm or a V. On the page such a frame must also repeat before anything happens.
+- Most of what is still wrong is a hand that was never found: 8.5 % of them, mostly far away or dark against the light. After six seconds without a hand the site says so. Searching the picture in enlarged parts recovers about half of these, but it also finds hands on faces, so it is not done.
+- The last row is higher than before. Most of it is three raised fingers in which the model draws a fourth. On the page such a reading must also repeat before anything happens.
 - 1,632 of the held-out photographs show people who are also in the tuning set, so it is a test on new photographs more than on new people.
 - Of 223 photographs with a second hand, the model reported the wrong one in 60. Covering the resting hand recovered 48 of the 62 cases tried.
 
-The whole page was then tried on 62 of the held-out photographs in which MediaPipe finds one hand, each shown to it as a camera picture for a few seconds (software rendering, no GPU):
+The whole page was then tried on 62 of the held-out photographs in which MediaPipe finds one hand, each shown to it as a camera picture for two seconds (software rendering, no GPU). Both versions ran twice, taking turns:
 
 | | Before | Now |
 | :--- | ---: | ---: |
-| Gestures recognised | 39 of 50 | 47 of 50 |
+| Gestures recognised | 40 and 39 of 50 | 48 and 48 of 50 |
 | Other hand shapes taken for one | 0 of 12 | 0 of 12 |
-| Median time from picture to response | 328 ms | 285 ms |
-| Field frame rate with the camera on | 32 FPS | 43 FPS |
+| Median time from picture to response | 326 and 276 ms | 213 and 209 ms |
+| Field frame rate with the camera on | 36 FPS | 53 and 60 FPS |
 
 ### Other browser engines
 

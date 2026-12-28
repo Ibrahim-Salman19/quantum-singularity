@@ -65,6 +65,21 @@ describe('geometry classifier', () => {
         assert.equal(geom(makeHand({ ...open, tilt: Math.PI })).raised, 0);
     });
 
+    test('REGRESSION: a hand around a phone or against a cheek is not a palm, a tilted palm is', () => {
+        const open = { thumb: 0, index: 0, middle: 0, ring: 0, pinky: 0, spread: 0.3 };
+        const across = geom(makeHand({ ...open, tilt: 62 * Math.PI / 180 }));
+        const tilted = geom(makeHand({ ...open, tilt: 35 * Math.PI / 180 }));
+        assert.ok(across.Open_Palm < GESTURE_THRESHOLDS.GESTURE_HOLD, `across ${across.Open_Palm}`);
+        assert.ok(tilted.Open_Palm > 0.9, `tilted ${tilted.Open_Palm}`);
+    });
+
+    test('REGRESSION: a thumb seen to be out rules out a V, whatever depth the model gives it', () => {
+        const pose = { index: 0, middle: 0, ring: 1, pinky: 1, spread: 1 };
+        const seen = makeHand({ ...pose, thumb: 0 }).normalized, guessed = makeHand({ ...pose, thumb: 0.8 }).world;
+        const { Victory } = geometryGestureScores(seen, guessed);
+        assert.ok(Victory < GESTURE_THRESHOLDS.GESTURE_HOLD, `V ${Victory}`);
+    });
+
     test('three raised fingers are neither a palm nor a V', () => {
         const three = geom(makeHand({ thumb: 1, index: 0, middle: 0, ring: 0, pinky: 1, spread: 0.55 }));
         const withThumb = geom(makeHand({ thumb: 0, index: 0, middle: 0, ring: 1, pinky: 1, spread: 1 }));

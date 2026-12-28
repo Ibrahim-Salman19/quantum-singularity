@@ -70,7 +70,9 @@ export function openRecognizer({ library, wasmRoots, model, delegates, asModule 
             recognizer: await library.GestureRecognizer.createFromOptions(files, {
                 runningMode: 'VIDEO',
                 numHands: 1,    // see attention.js
-                minHandDetectionConfidence: 0.50,
+                // Low, because a hand far away or against the light scores low. What is not a
+                // hand is then turned down by the presence check.
+                minHandDetectionConfidence: 0.30,
                 minHandPresenceConfidence: 0.50,
                 minTrackingConfidence: 0.50,
                 cannedGesturesClassifierOptions: { maxResults: -1, scoreThreshold: 0 },

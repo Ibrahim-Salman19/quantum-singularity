@@ -87,11 +87,15 @@ function fingerStraightness(lm, [mcp, pip, dip, tip], isPinky) {
     return readable ? sum / readable : UNKNOWN;
 }
 
-/** How far the thumb stands out from the palm: tip to pinky knuckle, in palm widths. */
+/**
+ * Whether the thumb stands out: how far its tip is from the ring finger, which it holds
+ * down in a V, in hand lengths. Measured as seen, because the model's depth folds in a
+ * thumb that is plainly out.
+ */
 function thumbOut(lm) {
-    if (!lm[4] || !lm[5] || !lm[17]) return UNKNOWN;
-    const palm = dist3(lm[5], lm[17]);
-    return palm < 1e-6 ? UNKNOWN : smooth01(1.35, 1.75, dist3(lm[4], lm[17]) / palm);
+    const size = handSize(lm);
+    if (!lm[4] || !lm[14] || size < 1e-6) return UNKNOWN;
+    return smooth01(0.58, 0.78, Math.hypot(lm[4].x - lm[14].x, lm[4].y - lm[14].y) / size);
 }
 
 /** |z| of the palm's unit normal: 1 faces the camera (either side), 0 is edge-on. */
@@ -120,7 +124,7 @@ const known = (v, fallback) => (Number.isNaN(v) ? fallback : v);
  * better source, being free of perspective, but on real photographs their depth is a
  * guess that bends straight fingers: the index of a pointing hand overlaps a folded one
  * there and is cleanly apart in the image. World landmarks are used where depth is the
- * question, the thumb and which way the palm faces.
+ * question: which way the palm faces.
  *
  * Both sets have y growing downwards.
  *
@@ -150,13 +154,15 @@ export function geometryGestureScores(normalized, world, aspect = 1) {
     const raised = 1 - smooth01(55, 90, known(leanFromUp(lm[0], lm[9]), 180));
     // Pointing sideways is how you reach the sides, so only downwards is refused.
     const aim = lm[5] && lm[8] ? 1 - smooth01(95, 125, known(leanFromUp(lm[5], lm[8]), 180)) : 0;
+    // The hand around a phone or against a cheek has its fingers straight too, but across.
+    const fingersUp = lm[12] ? 1 - smooth01(45, 70, known(leanFromUp(lm[9], lm[12]), 0)) : UNKNOWN;
     const facing = smooth01(0.20, 0.50, known(palmFacing(metric), 0.35));
 
     return {
         Pointing_Up: clamp01(allOf(index, 1 - middle, 1 - ring, 1 - pinky) * aim),
-        Open_Palm:   clamp01(allOf(index, middle, ring, pinky) * raised * facing),
+        Open_Palm:   clamp01(allOf(index, middle, ring, pinky) * raised * fingersUp * facing),
         // A V with the thumb well out is a count of three.
-        Victory:     clamp01(allOf(index, middle, 1 - ring, 1 - pinky) * raised * (1 - 0.8 * thumbOut(metric))),
+        Victory:     clamp01(allOf(index, middle, 1 - ring, 1 - pinky) * raised * (1 - 0.8 * thumbOut(lm))),
         handScale: handSize(lm),
         raised
     };

@@ -148,6 +148,9 @@ test.describe('Playing by hand', () => {
     expect(gone.active).toBe(null);
     await expect(page.locator('#nstatus')).toHaveText('Show your hand');
     await expect(page.locator('#hand-cursor')).not.toHaveClass(/active/);
+    // A hand that is still not found is most likely too far away or in the dark.
+    await show(page, hold(null, 150));
+    await expect(page.locator('#nstatus')).toHaveText('Come closer or add light');
   });
 
   test('one stray frame is not a gesture', async ({ page }) => {
