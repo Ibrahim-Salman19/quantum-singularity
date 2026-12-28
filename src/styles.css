@@ -1361,6 +1361,7 @@
     @media (max-width: 420px) {
         #ui { width: 52vw; max-width: calc(100vw - 176px); }
         #info h1 { font-size: 18px; }
+        #info-desc { min-height: 2lh; }     /* or the button below it jumps from shape to shape */
         #nui { width: 144px; }
         .modal-actions { grid-template-columns: 1fr; }
         .btn-secondary, .btn-launch { min-height: 44px; }

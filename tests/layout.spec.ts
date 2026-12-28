@@ -129,6 +129,15 @@ for (const [name, viewport] of Object.entries({
     expect(covering, `the middle is at ${Math.round(x)}, ${Math.round(y)}`).toEqual([]);
     expect(await overlaps(page)).toEqual([]);
 
+    // The button must not move from under the thumb while going through the shapes.
+    const toggle = () => page.evaluate(() => document.querySelector('#mobile-toggle-btn').getBoundingClientRect().top);
+    const before = await toggle();
+    for (const [shape, title] of [[4, /Hopf/], [0, /Singularity/]] as const) {
+      await page.click(`.btn-preset[data-shape="${shape}"]`);
+      await expect(page.locator('#info-title')).toHaveText(title, { timeout: 15000 });
+      expect(await toggle(), `shape ${shape}`).toBe(before);
+    }
+
     await page.click('#mobile-toggle-btn');
     await expect.poll(async () => { const m = await middle(); return Math.round(Math.hypot(m.x - closed.x, m.y - closed.y)); }).toBe(0);
   });
