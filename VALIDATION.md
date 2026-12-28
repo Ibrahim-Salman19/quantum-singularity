@@ -115,27 +115,30 @@ The seven new tests are the onboarding and CSP specs.
 
 ### Hand gestures on photographs
 
-Synthetic hands agree with whoever drew them, so the classifier was also measured on photographs: the [HaGRID 30k sample](https://huggingface.co/datasets/cj-mills/hagrid-sample-30k-384p) (CC BY-SA 4.0), run through the same MediaPipe model the site loads. The limits in `classifier.js` were set on 2,880 photographs and checked on 2,880 others. The photographs are not in this repository, and this is not part of CI.
+Synthetic hands agree with whoever drew them, so the classifier was also measured on photographs: the [HaGRID 30k sample](https://huggingface.co/datasets/cj-mills/hagrid-sample-30k-384p) (CC BY-SA 4.0), run through the same MediaPipe model the site loads. The limits in `classifier.js` were set on some of its photographs and the result measured on others. The photographs are not in this repository, and this is not part of CI.
 
-| Held-out photographs, 160 hands each | Before | Now |
+The test below is the last and strictest: 2,880 photographs of 2,333 people, none of whom is in any photograph used before, evaluated once after the classifier was finished.
+
+| Photographs of new people, 160 hands each | Before | Now |
 | :--- | ---: | ---: |
-| Point | 79 % | 83 % |
-| Open palm, fingers apart | 91 % | 94 % |
-| Open palm, fingers together | 71 % | 93 % |
-| Open palm, back of the hand | 29 % | 88 % |
+| Point | 91 % | 94 % |
+| Open palm, fingers apart | 93 % | 98 % |
+| Open palm, fingers together | 79 % | 96 % |
+| Open palm, back of the hand | 32 % | 90 % |
 | V sign | 86 % | 89 % |
-| V sign, back of the hand | 20 % | 90 % |
-| **Right gesture, all 960 hands** | **62.6 %** | **89.6 %** |
-| Right gesture, only the hands MediaPipe finds | 70.0 % of 858 | 97.9 % of 878 |
-| Some gesture seen in another hand shape (lower is better) | 2.3 % of 1,580 | 2.9 % of 1,613 |
+| V sign, back of the hand | 13 % | 96 % |
+| **Right gesture, all 960 hands** | **65.6 %** | **93.6 %** |
+| Right gesture, only the hands MediaPipe finds | 69.6 % of 905 | 98.1 % of 916 |
+| Some gesture seen in another hand shape (lower is better) | 1.5 % of 1,637 | 1.1 % of 1,663 |
 
 What this does and does not say:
-- Most of what is still wrong is a hand that was never found: 8.5 % of them, mostly far away or dark against the light. After six seconds without a hand the site says so. Searching the picture in enlarged parts recovers about half of these, but it also finds hands on faces, so it is not done.
-- The last row is higher than before. The shapes most often mistaken are three raised fingers in which the model draws a fourth (6 % read as a palm) and the OK sign (5 %). On the page such a reading must also repeat before anything happens.
-- 1,632 of the held-out photographs show people who are also in the tuning set, so it is a test on new photographs more than on new people.
+- An earlier test on 2,880 other photographs, of which 1,632 show people who are also in the tuning set, gave lower figures: 89.6 % of 960 hands (62.6 % before) and 2.9 % of 1,613 other shapes (2.3 % before). It was looked at several times during the work. Expect something between the two.
+- Most of what is still wrong is a hand that was never found, and that is mostly distance. Among hands that take up at least 11 % of the picture's longer side, which a hand held up to a phone or laptop does, 96 % get the right gesture; among smaller ones 74 %. After six seconds without a hand the site says so. Searching the picture in enlarged parts recovers about half of the hands missed, but it also finds hands on faces, so it is not done.
+- The shape most often mistaken is three raised fingers in which the model draws a fourth: 6 % read as a palm. On the page such a reading must also repeat before anything happens.
+- Asking for a clearer shape before a gesture may start looked free on 7,200 tuning photographs: a quarter fewer mistakes and no gesture lost. On the new people it lost three gestures for two mistakes, so it was left out.
 - Of 223 photographs with a second hand, the model reported the wrong one in 60. Covering the resting hand recovered 48 of the 62 cases tried.
 
-The whole page was then tried on 62 of the held-out photographs in which MediaPipe finds one hand, each shown to it as a camera picture for two seconds (software rendering, no GPU). Both versions ran twice, taking turns:
+The whole page was tried on 62 photographs of the earlier test in which MediaPipe finds one hand, each shown to it as a camera picture for two seconds (software rendering, no GPU). Both versions ran twice, taking turns:
 
 | | Before | Now |
 | :--- | ---: | ---: |
@@ -144,7 +147,7 @@ The whole page was then tried on 62 of the held-out photographs in which MediaPi
 | Median time from picture to response | 326 and 276 ms | 213 and 209 ms |
 | Field frame rate with the camera on | 36 FPS | 53 and 60 FPS |
 
-**Moving hands.** The same page was shown hands that move: held-out photographs drawn along a path at 30 pictures a second, blurred as by an exposure of 1/30 s. 12 palms and 12 V signs went along their path twice, for six seconds and again at double speed, and none of the 48 runs dropped the gesture. Of 12 pointing hands one was misread for much of the time, because the model drew a second raised finger.
+**Moving hands.** The same page was shown hands that move: photographs of the earlier test drawn along a path at 30 pictures a second, blurred as by an exposure of 1/30 s. 12 palms and 12 V signs went along their path twice, for six seconds and again at double speed, and none of the 48 runs dropped the gesture. Of 12 pointing hands one was misread for much of the time, because the model drew a second raised finger.
 
 A pointing ring has to keep up with the finger. Camera and model take about 110 ms here, which nothing on the page can remove; smoothing and waiting for the next reading added as much again. `createPointer()` in `gesture/controls.js` now carries the point forward along its measured speed. Its values were fitted to recordings of 10 other hands. 12 hands, on a 360 x 702 screen, with about 13 readings a second:
 

@@ -3,7 +3,7 @@
 ## [Unreleased]
 
 ### Playing by hand
-- **Gestures are recognised.** Of 960 hands in photographs the classifier was not tuned on, 90 % get the right gesture, up from 63 %. The back of the hand and a palm with the fingers together now work. A hand holding a phone or touching a face is no longer an open palm. [VALIDATION.md](./VALIDATION.md#hand-gestures-on-photographs) has the method and its limits.
+- **Gestures are recognised.** Of 960 hands in photographs of people the classifier was not tuned on, 94 % get the right gesture, up from 66 %. The back of the hand and a palm with the fingers together now work. A hand holding a phone or touching a face is no longer an open palm. [VALIDATION.md](./VALIDATION.md#hand-gestures-on-photographs) has the method and its limits.
 - **Showing a hand changes nothing until it moves.** A palm used to jump the zoom and a V used to set the turbulence to wherever the hand was.
 - **A ring on the picture** shows where the hand is and what it is doing ("Zoom 1.4x", "Turbulence 60%"). A strip names the three gestures, and the status line says what to change: raise the hand, center it, come closer, add light.
 - **The whole screen is within reach** without moving the hand to the edge of the camera's view, and the ring keeps up with the finger: it is carried forward along the finger's movement between readings of the camera, and after a quick reach it comes to rest in 69 ms instead of 165.
