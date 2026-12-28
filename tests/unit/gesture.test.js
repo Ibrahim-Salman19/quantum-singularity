@@ -80,6 +80,20 @@ describe('geometry classifier', () => {
         assert.ok(Victory < GESTURE_THRESHOLDS.GESTURE_HOLD, `V ${Victory}`);
     });
 
+    test('REGRESSION: three fingers drawn as four, the extra one on its neighbour, are not a palm', () => {
+        const pose = { index: 0, middle: 0, ring: 0, pinky: 0, spread: 0.55 };
+        const palmOf = (hand) => geometryGestureScores(hand.normalized, hand.world).Open_Palm;
+        const drawnOver = (hand) => {
+            const n = hand.normalized;
+            n[20] = { ...n[16], x: n[16].x + 0.01, y: n[16].y + 0.03 };
+            return hand;
+        };
+        const folded = { ...pose, thumb: 1 };
+        assert.ok(palmOf(drawnOver(makeHand(folded))) < GESTURE_THRESHOLDS.GESTURE_HOLD, 'three read as a palm');
+        assert.ok(palmOf(makeHand(folded)) > 0.9, 'a palm with the thumb tucked in was lost');
+        assert.ok(palmOf(drawnOver(makeHand({ ...pose, thumb: 0 }))) > 0.8, 'a palm with the fingers together was lost');
+    });
+
     test('three raised fingers are neither a palm nor a V', () => {
         const three = geom(makeHand({ thumb: 1, index: 0, middle: 0, ring: 0, pinky: 1, spread: 0.55 }));
         const withThumb = geom(makeHand({ thumb: 0, index: 0, middle: 0, ring: 1, pinky: 1, spread: 1 }));

@@ -14,6 +14,10 @@
 ### Sharper where there is room
 - **Phones that hold their frame rate now get a sharper picture.** A 2x phone used to stay at 1.15x however fast it was. Extra sharpness is the first thing given up when a device slows down.
 
+### Controls you can use while watching
+- **On a phone the controls no longer cover the shape.** They open as a sheet along the bottom, in reach of a thumb, or at the right when the phone is held sideways. The shape slides into the free space, so every setting can be seen working. Saved pictures stay centred.
+- **Short messages** use the width of the screen, and with the controls open they appear over the status bar.
+
 ### The picture, rebuilt
 - **A black hole that bends light**: the disk, the stars and a new nebula backdrop go through one gravitational lens. The far side of the disk stands up over the shadow, a photon ring closes around it, and the side turning toward you is brighter.
 - **Shapes that match their names**: the lotus has petals, the tesseract has its 32 edges and 24 faces, the Clifford attractor is the iterated map, the Hopf fibration is made of linked circles, and the Lorenz butterfly is integrated instead of drawn from a formula that resembled it.
@@ -62,7 +66,7 @@
 
 ### Added
 - **Pause, Copy link, Save image and Reset buttons** in the control panel. These were keyboard-only, so phones and tablets had no way to use them.
-- **Tests**: 98 more unit tests and 44 more browser tests covering the changes above, except the GPU timer, which needs real hardware. `exposure.spec.ts` now looks at all six shapes, at the parts of the black hole, at what the pointer does and at the fit on a phone.
+- **Tests**: 99 more unit tests and 48 more browser tests covering the changes above, except the GPU timer, which needs real hardware. `exposure.spec.ts` now looks at all six shapes, at the parts of the black hole, at what the pointer does and at the fit on a phone.
 - **Static audit**: 13 checks. It now recomputes the hashes of the vendored files, compares them with the npm release, checks that the script and stylesheet agree on the layout breakpoint, and checks that every spec file runs in CI.
 - **End-to-end hand test**: the fake camera shows a photo of a V sign, and the test requires a confirmed V sign. The camera test before it only checked the no-hand state.
 

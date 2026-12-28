@@ -102,6 +102,38 @@ for (const [name, compact] of [['iPad Pro 11', false], ['iPhone 14', true], ['iP
   });
 }
 
+// REGRESSION: on a phone the controls opened on top of the shape they change.
+for (const [name, viewport] of Object.entries({
+  phone: { width: 360, height: 702 }, 'small phone': { width: 320, height: 568 },
+  'phone on its side': { width: 740, height: 360 }, 'narrow window': { width: 700, height: 900 }
+})) {
+  test(`the middle of the field stays in view while the controls are open: ${name}`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await boot(page);
+    const middle = () => page.evaluate(() => {
+      const { camera, THREE } = (window as any).__qsGesture;
+      const at = new THREE.Vector3().project(camera);
+      return { x: (at.x + 1) / 2 * innerWidth, y: (1 - at.y) / 2 * innerHeight };
+    });
+    const closed = await middle();
+    expect(Math.hypot(closed.x - viewport.width / 2, closed.y - viewport.height / 2)).toBeLessThan(1);
+
+    await page.click('#mobile-toggle-btn');
+    await page.waitForTimeout(1500);
+    const { x, y } = await middle();
+    const covering = await page.evaluate(([px, py]) => ['#controls', '#mobile-toggle-btn', '#bottom-hud'].filter((selector) => {
+      const r = document.querySelector(selector).getBoundingClientRect();
+      // Room for the heart of the shape, not just its centre point.
+      return px > r.left - 40 && px < r.right + 40 && py > r.top - 40 && py < r.bottom + 40;
+    }), [x, y]);
+    expect(covering, `the middle is at ${Math.round(x)}, ${Math.round(y)}`).toEqual([]);
+    expect(await overlaps(page)).toEqual([]);
+
+    await page.click('#mobile-toggle-btn');
+    await expect.poll(async () => { const m = await middle(); return Math.round(Math.hypot(m.x - closed.x, m.y - closed.y)); }).toBe(0);
+  });
+}
+
 // With the camera on there is a preview, a strip of gestures and a ring besides the rest.
 for (const [name, viewport] of Object.entries({
   phone: { width: 360, height: 702 }, 'phone on its side': { width: 740, height: 360 }, laptop: { width: 1280, height: 720 }

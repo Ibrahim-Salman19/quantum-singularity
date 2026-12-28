@@ -98,6 +98,21 @@ function thumbOut(lm) {
     return smooth01(0.58, 0.78, Math.hypot(lm[4].x - lm[14].x, lm[4].y - lm[14].y) / size);
 }
 
+/**
+ * How sure it is that a fourth raised finger was invented, 0 to 1. Three fingers up with
+ * the thumb folded over the small one is often drawn as four, and the invented finger
+ * then lies on its neighbour. Four that are really up stand apart when the thumb is
+ * folded, and in a palm with the fingers together the thumb is not across it.
+ */
+function inventedFinger(lm) {
+    const size = handSize(lm);
+    if (!lm[4] || !lm[12] || !lm[16] || !lm[17] || !lm[20] || size < 1e-6) return 0;
+    const gap = (a, b) => Math.hypot(lm[a].x - lm[b].x, lm[a].y - lm[b].y) / size;
+    const folded = 1 - smooth01(0.38, 0.52, gap(4, 17));
+    const apart = Math.min(smooth01(0.28, 0.38, gap(16, 20)), smooth01(0.13, 0.21, gap(12, 16)));
+    return folded * (1 - apart);
+}
+
 /** |z| of the palm's unit normal: 1 faces the camera (either side), 0 is edge-on. */
 function palmFacing(lm) {
     if (!lm[0] || !lm[5] || !lm[17]) return NaN;
@@ -160,7 +175,8 @@ export function geometryGestureScores(normalized, world, aspect = 1) {
 
     return {
         Pointing_Up: clamp01(allOf(index, 1 - middle, 1 - ring, 1 - pinky) * aim),
-        Open_Palm:   clamp01(allOf(index, middle, ring, pinky) * raised * fingersUp * facing),
+        Open_Palm:   clamp01(allOf(index, middle, ring, pinky) * raised * fingersUp * facing
+                             * (1 - inventedFinger(lm))),
         // A V with the thumb well out is a count of three.
         Victory:     clamp01(allOf(index, middle, 1 - ring, 1 - pinky) * raised * (1 - 0.8 * thumbOut(lm))),
         handScale: handSize(lm),

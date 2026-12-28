@@ -85,7 +85,7 @@ Particles are additive, oriented Gaussian streaks in linear light. A sprite draw
 ## 4. Gesture pipeline
 
 1. **Reading**: `GestureRecognizer.recognizeForVideo` in a module worker, on each new camera frame (`requestVideoFrameCallback`), up to 24-30 a second and 15 while no hand is in sight. If the worker cannot start it runs on the page at 10-15 a second. Phones and integrated GPUs start on the CPU, discrete GPUs on the GPU; if a reading takes over 65 ms the other is tried and the faster kept. MediaPipe timestamps are kept strictly monotonic.
-2. **Shape**: each finger's straightness comes from the bend at its middle joint, how far its tip reaches from the wrist, and whether it still runs the way the palm does. A gesture scores `0.6 × worst finger + 0.4 × mean`. `Open_Palm` and `Victory` need a raised hand, `Open_Palm` a palm that is not edge-on and fingers that point up rather than across, `Victory` a thumb that is not out. Missing or non-finite landmarks are tolerated.
+2. **Shape**: each finger's straightness comes from the bend at its middle joint, how far its tip reaches from the wrist, and whether it still runs the way the palm does. A gesture scores `0.6 × worst finger + 0.4 × mean`. `Open_Palm` and `Victory` need a raised hand, `Open_Palm` a palm that is not edge-on and fingers that point up rather than across, `Victory` a thumb that is not out. A fourth finger drawn on top of its neighbour while the thumb is folded is not counted. Missing or non-finite landmarks are tolerated.
 3. **Second opinion**: MediaPipe's own classifier above 0.70 lifts a gesture whose shape scored over 0.30 to 0.80. It cannot veto: its "None" is ignored.
 4. **Resting hand**: a hand that hangs at rest for 300 ms is painted over in the following frames so that the model finds the other one.
 5. **Temporal state machine**: asymmetric EMA (τ = 45 ms attack, 130 ms release), then:
@@ -100,7 +100,7 @@ Particles are additive, oriented Gaussian streaks in linear light. A sprite draw
    - `Victory` changes Chaos (0-2) as the hand slides sideways, starting from the current value.
    - All mappings go through One-Euro filters and frame-rate-independent easing.
 
-Measured on photographs the limits were not set on (HaGRID sample, CC BY-SA 4.0), 90 % of 960 gesturing hands get the right gesture, counting those the tracker does not find (98 % of those it finds), and some gesture is seen in 3.2 % of 1,613 hands making another shape. Method and limits: VALIDATION.md.
+Measured on photographs the limits were not set on (HaGRID sample, CC BY-SA 4.0), 90 % of 960 gesturing hands get the right gesture, counting those the tracker does not find (98 % of those it finds), and some gesture is seen in 2.9 % of 1,613 hands making another shape. Method and limits: VALIDATION.md.
 
 ---
 
@@ -146,8 +146,8 @@ At runtime a governor moves the pixel ratio and draw range toward the target fra
 ## 8. Testing
 
 - **Static audit** (`scripts/static_audit.js`, 13 checks): module entry points, JS syntax, the module graph (relative imports resolve to real exports), unique DOM IDs, `getElementById` targets, library integrity (vendored files against their hashes and the npm release), the compact-layout breakpoint, topology binding consistency, test wiring (every spec file runs in CI, documented counts agree), the deploy set (no referenced file excluded by `.vercelignore`), header presence, the strict-CSP hash, and PWA assets.
-- **Unit** (`node --test`, 235 tests): every pure module. Coverage thresholds are enforced in CI (currently 100 % lines, 96.6 % branches, 100 % functions).
-- **Browser** (Playwright, 135 tests, headless Chromium with SwiftShader): gesture recognition on synthetic 21-landmark poses, the camera pipeline with a fake device, shader compilation, accessibility and focus traps, topology bindings, share links, zoom, pause and saved pictures, layout from phone to desktop, stalled and failed downloads, tab-hide teardown, first-run onboarding, the production CSP, and picture checks at the 110K-particle tier: no shape washes out or goes grey, the black hole has a dark shadow, a lensed arc and a brighter approaching side, the pointer moves the field, and the shapes fit on a phone.
+- **Unit** (`node --test`, 236 tests): every pure module. Coverage thresholds are enforced in CI (currently 100 % lines, 96.6 % branches, 100 % functions).
+- **Browser** (Playwright, 139 tests, headless Chromium with SwiftShader): gesture recognition on synthetic 21-landmark poses, the camera pipeline with a fake device, shader compilation, accessibility and focus traps, topology bindings, share links, zoom, pause and saved pictures, layout from phone to desktop, stalled and failed downloads, tab-hide teardown, first-run onboarding, the production CSP, and picture checks at the 110K-particle tier: no shape washes out or goes grey, the black hole has a dark shadow, a lensed arc and a brighter approaching side, the pointer moves the field, and the shapes fit on a phone.
 
 ```bash
 npm ci && npx playwright install chromium

@@ -195,11 +195,14 @@ check('Library integrity (vendored Three.js, MediaPipe mirrors)', () => {
 
 // The script decides whether the controls are a drawer; the stylesheet draws it. When
 // their breakpoints differed, tablets got neither the panel nor the button to open it.
-check('Compact layout breakpoint (main.js matches styles.css)', () => {
-    const query = srcText['src/main.js'].match(/compactLayout = matchMedia\('([^']+)'\)/)?.[1];
-    if (!query) throw new Error('compactLayout query not found in src/main.js');
-    if (!read('src/styles.css').includes(`@media ${query} {`)) throw new Error(`styles.css has no "@media ${query}" block`);
-    return query;
+check('Compact layout breakpoints (main.js matches styles.css)', () => {
+    const styles = read('src/styles.css');
+    return ['compactLayout', 'sheetLayout'].map((name) => {
+        const query = srcText['src/main.js'].match(new RegExp(`${name} = matchMedia\\('([^']+)'\\)`))?.[1];
+        if (!query) throw new Error(`${name} query not found in src/main.js`);
+        if (!styles.includes(`@media ${query} {`)) throw new Error(`styles.css has no "@media ${query}" block`);
+        return query;
+    }).join(' and ');
 });
 
 // The browser suite is split across two CI jobs by listing files, so a new spec that is

@@ -150,12 +150,31 @@ function controlsOpenOnMobile() {
     return compactLayout.matches && !controlsPanel.classList.contains('collapsed');
 }
 
+// While the drawer is open the field moves to the middle of what it leaves free, so a
+// setting can be seen working. How far, in shares of the screen; animate() eases there.
+// On an upright phone the drawer is a sheet along the bottom (same condition in
+// styles.css), and elsewhere it stands at one side.
+const sheetLayout = matchMedia('(max-width: 600px) and (min-height: 481px)');
+const fieldShift = { x: 0, y: 0 };
+function measureFieldShift() {
+    fieldShift.x = fieldShift.y = 0;
+    if (!controlsOpenOnMobile()) return;
+    if (sheetLayout.matches) {
+        const top = mobileToggleBtn.getBoundingClientRect().bottom;
+        fieldShift.y = 0.5 - (top + controlsPanel.offsetTop) / 2 / innerHeight;
+    } else {
+        const { left, right } = controlsPanel.getBoundingClientRect();
+        fieldShift.x = 0.5 - (left > innerWidth - right ? left / 2 : (right + innerWidth) / 2) / innerWidth;
+    }
+}
+
 function setMobileControls(open) {
     if (!mobileToggleBtn) return;
     controlsPanel.classList.toggle('collapsed', !open);
     document.body.classList.toggle('controls-open', open);
     mobileToggleBtn.textContent = open ? 'Close controls' : 'Controls';
     mobileToggleBtn.setAttribute('aria-expanded', String(open));
+    measureFieldShift();
 }
 
 function syncControlsToLayout() {
@@ -372,6 +391,14 @@ const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.5, 20
 // slice of the field from the same place: step back until a shape fits across it.
 const restingRadius = () => 140 * clamp(0.80 / camera.aspect, 1, 1.75);
 camera.position.set(0, 45, 140).setLength(restingRadius());
+
+const shownShift = { x: 0, y: 0 };
+function shiftField(x, y) {
+    shownShift.x = x;
+    shownShift.y = y;
+    if (x || y) camera.setViewOffset(innerWidth, innerHeight, x * innerWidth, y * innerHeight, innerWidth, innerHeight);
+    else camera.clearViewOffset();
+}
 
 let renderer;
 try {
@@ -1858,6 +1885,9 @@ function saveSnapshot() {
         Math.sqrt(SNAPSHOT_MAX_PIXELS / (w * h)),
         renderer.capabilities.maxTextureSize / Math.max(w, h)
     ));
+    // The picture has no panel in it, so the field belongs in the middle.
+    const { x, y } = shownShift;
+    shiftField(0, 0);
     composer.render(0);
     // toBlob() copies the pixels before it returns, and the drawing buffer is intact
     // until this task ends, so preserveDrawingBuffer is not needed.
@@ -1870,6 +1900,7 @@ function saveSnapshot() {
         setTimeout(() => URL.revokeObjectURL(link.href), 5000);
         showToast('Image saved');
     }, 'image/png');
+    shiftField(x, y);
     setRenderRatio(effectiveDPR());
     composer.render(0);
     // The pause this caused says nothing about the device's frame rate.
@@ -2212,6 +2243,13 @@ function animate(now = performance.now()) {
         }
     }
 
+    if (shownShift.x !== fieldShift.x || shownShift.y !== fieldShift.y) {
+        const { x, y } = fieldShift;
+        const there = reducedMotionQuery.matches || Math.hypot(x - shownShift.x, y - shownShift.y) < 0.0005;
+        if (there) shiftField(x, y);
+        else shiftField(approach(shownShift.x, x, 0.14, dt), approach(shownShift.y, y, 0.14, dt));
+    }
+
     moveHandCursor(dt);
     orbit.update();
     settledRadius = camera.position.distanceTo(orbit.target);
@@ -2257,6 +2295,7 @@ function resizeExperience() {
     const atRest = Math.abs(targetCameraRadius - restingRadius()) < 0.5;
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
+    measureFieldShift();
     if (atRest) targetCameraRadius = restingRadius();
     setRenderRatio(effectiveDPR());
     updateCinematicAspect(w, h);

@@ -735,6 +735,7 @@
         z-index: 700;
         left: 50%;
         bottom: calc(max(24px, env(safe-area-inset-bottom)) + 62px);
+        width: max-content;     /* or `left: 50%` leaves it only half the screen */
         max-width: calc(100vw - 32px);
         padding: 10px 14px;
         border: 1px solid var(--line-strong);
@@ -1245,6 +1246,9 @@
             pointer-events: none;
             transform: translateY(-5px);
         }
+        body.controls-open #hand-guide { display: none; }
+        /* Over the status bar, the one thing nobody is looking at just then. */
+        body.controls-open #toast { bottom: max(15px, env(safe-area-inset-bottom)); }
         .panel-label { margin-bottom: 4px; font-size: 10px; letter-spacing: .06em; }
         #nui h3 { font-size: 14px; }
         #nui-dot { width: 5px; height: 5px; }
@@ -1328,8 +1332,8 @@
         input[type=range]::-moz-range-thumb { width: 16px; height: 16px; }
     }
 
-    /* A phone on its side has no room to stack: the drawer opens beside the title and
-       both panels scroll above the status bar. The greeting becomes a strip, below the
+    /* A phone on its side has no room to stack: the drawer opens at the right, where
+       the hand panel was, and both scroll above the status bar. The greeting becomes a strip, below the
        shape instead of over it. */
     @media (max-height: 480px) {
         #intro-card { padding: 12px 14px; }
@@ -1342,9 +1346,9 @@
         #hand-guide li { flex-direction: row; gap: 7px; padding: 5px 11px 5px 7px; }
         #controls,
         #controls.collapsed {
-            position: absolute;
-            top: 0;
-            left: calc(100% + 14px);
+            position: fixed;
+            top: max(14px, env(safe-area-inset-top));
+            right: max(14px, env(safe-area-inset-right));
             max-height: calc(100dvh - 82px);
         }
         #nui {
@@ -1360,6 +1364,24 @@
         #nui { width: 144px; }
         .modal-actions { grid-template-columns: 1fr; }
         .btn-secondary, .btn-launch { min-height: 44px; }
+    }
+
+    /* An upright phone: the controls are a sheet along the bottom, in reach of a thumb,
+       and the field moves up to stay in view above them (sheetLayout in src/main.js). */
+    @media (max-width: 600px) and (min-height: 481px) {
+        #controls {
+            position: fixed;
+            left: max(12px, env(safe-area-inset-left));
+            right: max(12px, env(safe-area-inset-right));
+            bottom: calc(max(12px, env(safe-area-inset-bottom)) + 54px);
+            width: auto;
+            max-height: clamp(210px, 100dvh - 360px, 46dvh);
+            transform-origin: bottom;
+        }
+        #controls.collapsed { transform: translateY(14px); }
+        .control-heading { display: none; }
+        .grid-buttons { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+        .btn-preset { padding: 0 9px; font-size: 11px; }
     }
 
     @media (prefers-reduced-motion: reduce) {
