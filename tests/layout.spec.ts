@@ -21,7 +21,7 @@ async function overlaps(page) {
   await page.keyboard.press('Shift'); // keeps the panels from stepping back mid-check
   await page.waitForTimeout(350); // drawer transition
   return page.evaluate(() => {
-    const boxes = ['#info', '#mobile-toggle-btn', '#controls', '#nui', '#bottom-hud'].map((selector) => {
+    const boxes = ['#info', '#mobile-toggle-btn', '#controls', '#nui', '#hand-guide', '#bottom-hud'].map((selector) => {
       const element = document.querySelector(selector);
       return { selector, element, rect: element.getBoundingClientRect(), shown: element.checkVisibility({ visibilityProperty: true, opacityProperty: true }) };
     }).filter((box) => box.shown && box.rect.height > 0);
@@ -101,3 +101,29 @@ for (const [name, compact] of [['iPad Pro 11', false], ['iPhone 14', true], ['iP
     });
   });
 }
+
+// With the camera on there is a preview, a strip of gestures and a ring besides the rest.
+for (const [name, viewport] of Object.entries({
+  phone: { width: 360, height: 702 }, 'phone on its side': { width: 740, height: 360 }, laptop: { width: 1280, height: 720 }
+})) {
+  test(`playing by hand, nothing covers anything else: ${name}`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await boot(page);
+    await page.evaluate(() => {
+      document.querySelector('#camera-toggle').setAttribute('aria-pressed', 'true');
+      (window as any).__qsGesture.feed({ landmarks: [], worldLandmarks: [], gestures: [], timestamp: 1 }, 1000);
+    });
+    await expect(page.locator('#hand-guide')).toBeVisible();
+    expect(await overlaps(page)).toEqual([]);
+  });
+}
+
+test('the buttons that leave the guide are in view without scrolling, on nothing see-through', async ({ page }) => {
+  for (const viewport of [{ width: 1280, height: 720 }, { width: 360, height: 702 }]) {
+    await page.setViewportSize(viewport);
+    await boot(page);
+    await page.click('#hud-help-btn');
+    await expect(page.locator('#modal-continue')).toBeInViewport({ ratio: 1 });
+    await expect(page.locator('#guide-card .modal-footer')).toHaveCSS('background-color', /^rgb\(/);
+  }
+});

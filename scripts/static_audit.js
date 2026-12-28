@@ -184,8 +184,8 @@ check('Library integrity (vendored Three.js, MediaPipe mirrors)', () => {
     }
 
     // The MediaPipe mirrors are built from template literals; check them explicitly.
-    const mp = srcText['src/main.js'].match(/const MP_VERSION = '([^']+)'/)?.[1];
-    if (!mp) throw new Error('MP_VERSION not found in src/main.js');
+    const mp = srcText['src/gesture/engine.js'].match(/const MP_VERSION = '([^']+)'/)?.[1];
+    if (!mp) throw new Error('MP_VERSION not found in src/gesture/engine.js');
     for (const origin of ['https://cdn.jsdelivr.net/npm', 'https://unpkg.com']) {
         const url = `${origin}/@mediapipe/tasks-vision@${mp}/vision_bundle.mjs`;
         if (!Object.hasOwn(integrity, url)) throw new Error(`MediaPipe bundle ${url} has no integrity entry`);

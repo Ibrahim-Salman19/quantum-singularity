@@ -12,6 +12,9 @@ import { createShapeMorph } from './core/shape-morph.js';
 import { createStage } from './core/stage.js';
 import { createQualityGovernor } from './core/quality-governor.js';
 import { GESTURE_LABELS, geometryGestureScores, mediaPipeGestureScores, fuseGestureScores } from './gesture/classifier.js';
+import { createAttention, handBounds, RAISED } from './gesture/attention.js';
+import { createGrip, createHandFilter, handToScreen, palmCenter } from './gesture/controls.js';
+import { createGestureEngine } from './gesture/engine.js';
 import { createGestureStateMachine, GESTURE_THRESHOLDS } from './gesture/state-machine.js';
 import { computeAudioBandBins, computeAudioBands, detectAudioOnset } from './audio/dsp.js';
 import { parseShareHash, serializeShareState } from './state/share-link.js';
@@ -51,31 +54,6 @@ try {
 // ═══════════════════════════════════════════
 // 0. CAPABILITIES, DEVICE PROFILE & QUALITY BUDGET
 // ═══════════════════════════════════════════
-const MP_VERSION = '0.10.35';
-const MP_BUNDLES = [
-    `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MP_VERSION}/vision_bundle.mjs`,
-    `https://unpkg.com/@mediapipe/tasks-vision@${MP_VERSION}/vision_bundle.mjs`
-];
-const MP_WASM_ROOTS = [
-    `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MP_VERSION}/wasm`,
-    `https://unpkg.com/@mediapipe/tasks-vision@${MP_VERSION}/wasm`
-];
-const MP_MODEL = 'https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task';
-const MP_MODEL_CACHE = `quantum-singularity-mediapipe-${MP_VERSION}`;
-const NETWORK_TIMEOUT_MS = 15000;
-
-function withNetworkTimeout(promise, label, timeoutMs = NETWORK_TIMEOUT_MS) {
-    let timer = null;
-    const timeout = new Promise((_, reject) => {
-        timer = setTimeout(() => {
-            const error = new Error(`${label} timed out`);
-            error.name = 'TimeoutError';
-            reject(error);
-        }, timeoutMs);
-    });
-    return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
-}
-
 const reducedMotionQuery = matchMedia('(prefers-reduced-motion: reduce)');
 const coarsePointerQuery = matchMedia('(pointer: coarse)');
 const isMobile = coarsePointerQuery.matches || innerWidth <= 768;
@@ -115,26 +93,26 @@ const INITIAL_BLOOM = qualityProfile.initialBloom;
 // Allocate once at the tier's ceiling; adaptive quality then trims draw ranges.
 const N = qualityProfile.particleCount;
 const SN = qualityProfile.starCount;
-const DPR_CAP = qualityProfile.dprCap;
 const TARGET_FPS = qualityProfile.targetFps;
-const INFERENCE_FPS_CAP = qualityProfile.inferenceFpsCap;
-const baselineInferenceFPS = qualityProfile.baselineInferenceFps;
 
+// Resolution at quality 1. The scale multiplies this, not the screen's own ratio: capped
+// after multiplying, a phone with a 2x screen drew the same 1.15x at every quality.
+const planDpr = () => Math.min(window.devicePixelRatio || 1, qualityProfile.dprCap);
 const MIN_RENDER_SCALE = ultraLowTier ? 0.48 : 0.58;
 const governor = createQualityGovernor({
     scale: qualityProfile.initialRenderScale,
     minScale: MIN_RENDER_SCALE,
+    maxScale: Math.max(1, Math.min(window.devicePixelRatio || 1, qualityProfile.sharpDprCap) / planDpr()),
     targetFps: TARGET_FPS,
     tolerance: isMobile ? 7 : 8,
     windowMs: ultraLowTier ? 1800 : 2500,
     downCooldownMs: ultraLowTier ? 2200 : 3200,
-    upCooldownMs: ultraLowTier ? 4200 : 5200
+    upCooldownMs: ultraLowTier ? 4200 : 2400
 });
 
-let currentInferenceFPS = baselineInferenceFPS;
 let adaptiveScale = governor.scale;
 
-const effectiveDPR = () => clamp((window.devicePixelRatio || 1) * adaptiveScale, ultraLowTier ? 0.65 : 0.7, DPR_CAP);
+const effectiveDPR = () => Math.max(planDpr() * adaptiveScale, ultraLowTier ? 0.65 : 0.7);
 
 function supportsWebGL2() {
     try {
@@ -438,7 +416,7 @@ orbit.enablePan      = false;
 const gl = renderer.getContext();
 // HUD quality readout: "AUTO" while the adaptive loop is steering, or the pinned
 // tier name when ?quality= locked it.
-const hudModeLabel = () => `${adaptiveQualityLocked ? `${qualityProfile.tier.toUpperCase()} LOCKED` : 'AUTO'} Q${Math.round(adaptiveScale * 100)}`;
+const hudModeLabel = () => `${adaptiveQualityLocked ? qualityProfile.tier.toUpperCase() : 'AUTO'} Q${Math.round(Math.min(adaptiveScale, 1) * 100)}`;
 
 const hdrSupported = Boolean(gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'));
 const sceneTarget = new THREE.WebGLRenderTarget(1, 1, {
@@ -725,6 +703,14 @@ function resetSliders() {
     showPalette(DEFAULTS.palette);
 }
 
+// The panel is taller than most windows. A fade at its lower edge says there is more.
+const controlsEl = document.getElementById('controls');
+function markMoreBelow() {
+    controlsEl.classList.toggle('more-below', controlsEl.scrollHeight - controlsEl.clientHeight - controlsEl.scrollTop > 4);
+}
+controlsEl.addEventListener('scroll', markMoreBelow, { passive: true });
+new ResizeObserver(markMoreBelow).observe(controlsEl);
+
 function syncPresetBtns(val) {
     const rv = Math.round(val);
     document.querySelectorAll('.btn-preset').forEach(b => {
@@ -935,7 +921,6 @@ renderer.domElement.addEventListener('dblclick', () => {
 // ═══════════════════════════════════════════
 // The classifier (geometry + MediaPipe fusion) and the hysteresis state machine
 // are pure modules under src/gesture/. This section only binds them to the DOM.
-const OEF = OneEuroFilter;
 const gbarEl = document.getElementById('gbar');
 
 // Cache the last written bar width so we do not trigger a style recalc on every
@@ -962,10 +947,9 @@ const {
 // ═══════════════════════════════════════════
 let cameraStream = null, videoFrameCallbackId = null, neuralBusy = false;
 let neuralState = 'off';
-let neuralBackend = 'none'; // 'main' | 'none'
-let mainRecognizer = null, mainMediaPipeModule = null;
+let gestureEngine = null;
 let neuralSession = 0;
-let mainInferenceErrors = 0;
+let inferenceErrors = 0;
 const handWorldPos  = new THREE.Vector3();
 const tempDir       = new THREE.Vector3();
 // Reused every frame by the attractor cross-fade; allocating a Vector3 per frame
@@ -978,6 +962,8 @@ let targetCameraRadius = restingRadius();
 // Camera distance at the end of the last rendered frame.
 let settledRadius = camera.position.distanceTo(orbit.target);
 let isZoomingActive = false;
+// Where the hand is on screen, for its cursor. x and y are what the cursor eases towards.
+const hand = { seen: false, gesture: null, target: new THREE.Vector2(), x: 0, y: 0 };
 
 const vidEl        = document.getElementById('webcam');
 const ocEl         = document.getElementById('oc');
@@ -1005,10 +991,13 @@ const HAND_CONNECTIONS = [
 // a continuous, unusable stream of screen-reader announcements. Writing only on an
 // actual change also removes a per-frame style recalc.
 let lastStatusText = null, lastStatusColor = null;
+const CAMERA_OFF = 'Camera off', SOUND_OFF = 'Sound off';
 function setNeuralStatus(text, color = 'var(--text-2)') {
     if (text !== lastStatusText) {
         lastStatusText = text;
         statusEl.textContent = text;
+        // Phones leave out what the button already says.
+        statusEl.classList.toggle('idle', text === CAMERA_OFF);
     }
     if (color !== lastStatusColor) {
         lastStatusColor = color;
@@ -1022,7 +1011,7 @@ function setGestureName(text) {
     lastGestureName = text;
     gnameEl.textContent = text;
 }
-function setBackendBadge(text) { backendBadge.textContent = `· ${text}`; }
+function setBackendBadge(text) { backendBadge.textContent = text; }
 function pulseRing() {
     if (reducedMotionQuery.matches) return;
     ringEl.classList.remove('active');
@@ -1075,51 +1064,31 @@ function drawHand(lm) {
     octx.restore();
 }
 
-const oefPointX = new OEF(30, 1.15, 0.055);
-const oefPointY = new OEF(30, 1.15, 0.055);
-const oefPalmScale = new OEF(30, 0.75, 0.022);
-const oefVictoryX = new OEF(30, 1.0, 0.045);
+const pointXFilter = createHandFilter('point');
+const pointYFilter = createHandFilter('point');
+const sizeFilter = createHandFilter('size');
+const acrossFilter = createHandFilter('across');
 
 // Aspect ratio of the frames MediaPipe is actually analysing. Updated once the
-// video reports real dimensions; used to keep hand->NDC mapping isotropic.
+// video reports real dimensions; used to keep hand->screen mapping isotropic.
 let gestureFrameAspect = 4 / 3;
 
-// Open_Palm zoom calibration window, expressed in the units produced by
-// geometryGestureScores().handScale.
-const PALM_NEAR_MIN = 0.10;
-const PALM_NEAR_MAX = 0.38;
+// Distance is held by hand size on a log scale: the same push zooms by the same factor
+// wherever it starts, near or far.
+const NEAREST = 38, FARTHEST = Math.max(255, restingRadius() * 1.5);
+const zoomGrip = createGrip({ min: Math.log(NEAREST), max: Math.log(FARTHEST), gain: -1.8, deadZone: 0.05 });
+// Half the width of the frame covers the whole range of the slider.
+const chaosGrip = createGrip({ min: 0, max: 2, gain: 4, deadZone: 0.025 });
 
 function resetGestureDynamics() {
-    oefPointX.reset(); oefPointY.reset(); oefPalmScale.reset(); oefVictoryX.reset();
+    pointXFilter.reset(); pointYFilter.reset(); sizeFilter.reset(); acrossFilter.reset();
+    zoomGrip.release(); chaosGrip.release();
 }
 
-/**
- * Map normalized landmark space to camera NDC.
- *
- * Landmarks are normalized against the camera frame's aspect ratio, but the
- * raycast happens through a camera using the *window's* aspect. Feeding [0,1]
- * straight through to [-1,1] stretched hand motion non-uniformly (horizontal
- * travel felt compressed on a widescreen display). We letterbox the landmark
- * space into the viewport so a given physical hand movement produces the same
- * angular movement on both axes, and expand the usable range slightly so the
- * user can reach the edges of the field without moving out of frame.
- */
-const HAND_REACH = 1.22;
-function handToNDC(nx, ny, out, viewAspectOverride) {
-    const camAspect = gestureFrameAspect;
-    const viewAspect = viewAspectOverride || camera.aspect;
-    let x = (nx * 2 - 1) * HAND_REACH;
-    let y = (1 - ny * 2) * HAND_REACH;
-    // A perspective camera already widens its horizontal field of view by the
-    // viewport aspect, so matching NDC deltas would NOT be isotropic. Dividing the
-    // x offset by the aspect ratio makes equal fractional hand travel produce equal
-    // world-space travel on both axes.
-    if (viewAspect > camAspect && camAspect > 1e-6) {
-        x *= camAspect / viewAspect;
-    } else if (camAspect > 1e-6) {
-        y *= viewAspect / camAspect;
-    }
-    out.set(clamp(x, -1, 1), clamp(y, -1, 1));
+const palm = { x: 0, y: 0 };
+/** The cursor goes by the index fingertip in every gesture, so changing gesture never moves it. */
+function aimCursor(lm) {
+    if (lm[8]) handToScreen(1 - lm[8].x, lm[8].y, gestureFrameAspect, camera.aspect, hand.target);
 }
 
 function applyGesture(g, lm, ts, handScale, dt) {
@@ -1130,283 +1099,164 @@ function applyGesture(g, lm, ts, handScale, dt) {
         wantAutoRotate = false;
         isZoomingActive = false;
         // Mirror x to match the mirrored preview (#webcam / #oc use scaleX(-1)).
-        const filteredX = oefPointX.filter(1.0 - lm[8].x, t);
-        const filteredY = oefPointY.filter(lm[8].y, t);
-        handToNDC(filteredX, filteredY, handNDC);
+        const filteredX = pointXFilter.filter(1.0 - lm[8].x, t);
+        const filteredY = pointYFilter.filter(lm[8].y, t);
+        handToScreen(filteredX, filteredY, gestureFrameAspect, camera.aspect, handNDC);
+        hand.target.copy(handNDC);
         raycaster.setFromCamera(handNDC, camera);
         camera.getWorldDirection(tempDir).negate();
         groundPlane.setFromNormalAndCoplanarPoint(tempDir, orbit.target);
-        if (raycaster.ray.intersectPlane(groundPlane, handWorldPos)) {
-            handInfl = approach(handInfl, 1.0, 0.34, dt);
-        } else {
+        if (!raycaster.ray.intersectPlane(groundPlane, handWorldPos)) {
             handWorldPos.set(handNDC.x, handNDC.y, 0.5).unproject(camera);
-            handInfl = approach(handInfl, 1.0, 0.34, dt);
         }
+        handInfl = approach(handInfl, 1.0, 0.34, dt);
         return;
     }
 
     handInfl = approach(handInfl, 0, 0.14, dt);
+    aimCursor(lm);
     if (g === 'Open_Palm') {
         wantAutoRotate = !reducedMotionQuery.matches;
         isZoomingActive = true;
-        const filteredScale = oefPalmScale.filter(handScale, t);
-        const proximity = smooth01(PALM_NEAR_MIN, PALM_NEAR_MAX, filteredScale);
-        targetCameraRadius = THREE.MathUtils.lerp(255, 38, proximity);
+        if (!(handScale > 0)) return;
+        const size = sizeFilter.filter(Math.log(handScale), t);
+        targetCameraRadius = Math.exp(zoomGrip.move(size, Math.log(targetCameraRadius)));
     } else if (g === 'Victory') {
-        if (!lm[8] || !lm[12] || !lm[0]) return;
         wantAutoRotate = !reducedMotionQuery.matches;
         isZoomingActive = false;
-        // Track the V's midpoint but anchor it to the wrist so that rotating the
-        // hand in place does not read as horizontal travel.
-        const centerX = 1.0 - (lm[8].x + lm[12].x + lm[0].x) / 3;
-        const fx = oefVictoryX.filter(centerX, t);
-        const targetChaos = THREE.MathUtils.lerp(0.0, 2.0, clamp01(fx));
-        setSlider('chaos', approach(uiV.chaos, targetChaos, 0.25, dt));
+        if (!palmCenter(lm, palm)) return;
+        const across = acrossFilter.filter(1 - palm.x, t);
+        setSlider('chaos', approach(uiV.chaos, chaosGrip.move(across, uiV.chaos), 0.4, dt));
     } else {
         isZoomingActive = false;
     }
 }
 
-// Single-pass bounds check. The previous implementation built two arrays and spread
-// them into Math.min/Math.max four times, every frame.
-function handFramingHint(lm, handScale) {
-    if (!lm?.length) return null;
-    let minX = 1, maxX = 0, minY = 1, maxY = 0;
-    for (const p of lm) {
-        if (!p) continue;
-        if (p.x < minX) minX = p.x;
-        if (p.x > maxX) maxX = p.x;
-        if (p.y < minY) minY = p.y;
-        if (p.y > maxY) maxY = p.y;
-    }
-    if (minX < 0.015 || maxX > 0.985 || minY < 0.015 || maxY > 0.985) return 'Center the full hand';
-    if (handScale < PALM_NEAR_MIN * 0.55) return 'Move hand closer';
+/** What would help a hand that is seen but not making a gesture. */
+function handHint(raised, bounds, handScale) {
+    if (raised < RAISED) return 'Raise your hand';
+    if (bounds.x < 0.01 || bounds.x + bounds.width > 0.99 || bounds.y < 0.01) return 'Center your hand';
+    if (handScale < 0.045) return 'Come closer';
     return null;
 }
 
-// Zero-allocation scratch object for the "no hand visible" temporal update.
-const ZERO_SCORES_MUT = { Pointing_Up: 0, Open_Palm: 0, Victory: 0 };
+// Said while the gesture is held, which is when the movement it needs is worth knowing.
+const GESTURE_MOVES = Object.freeze({
+    Pointing_Up: 'Follows your finger',
+    Open_Palm: 'Push or pull to zoom',
+    Victory: 'Slide left or right'
+});
 
-function handleGestureResult(res, inferenceMs, mpTs) {
+const NO_SCORES = Object.freeze({ Pointing_Up: 0, Open_Palm: 0, Victory: 0 });
+const attention = createAttention();
+// A hand that vanishes has usually just moved fast enough to blur, so what it was doing
+// stands a little longer than when it is seen to do something else.
+const BLUR_GRACE_MS = 250;
+const lastScores = { ...NO_SCORES };
+let lastSeenMs = -Infinity;
+
+function handleGestureResult(res, nowMs = performance.now()) {
     if (neuralState !== 'on') return;
-    if (inferenceMs > 48) adaptiveQualityHint('inference-slow');
-
-    const nowMs = performance.now();
     // Real elapsed time between inference frames, used for all easing so that
-    // gesture response is identical at 12 Hz and 26 Hz inference.
+    // gesture response is identical at 12 Hz and 30 Hz inference.
     const dt = lastGestureTickMs > 0 ? clamp((nowMs - lastGestureTickMs) / 1000, 1 / 120, 0.5) : 1 / 30;
     lastGestureTickMs = nowMs;
 
-    if (res?.landmarks?.length) {
-        const lm = res.landmarks[0];
-        const world = res.worldLandmarks?.[0];
-        drawHand(lm);
+    const lm = res.landmarks?.[0] ?? null;
+    const world = res.worldLandmarks?.[0];
+    drawHand(lm);
 
-        const geom = geometryGestureScores(lm, world);
-        const ml = mediaPipeGestureScores(res.gestures?.[0]);
-        const scores = fuseGestureScores(geom, ml, geom.quality);
-        const temporal = updateGestureTemporal(scores, nowMs);
-        const conf = temporal.gesture;
+    const geom = lm && geometryGestureScores(lm, world, gestureFrameAspect);
+    const bounds = handBounds(lm);
+    attention.see(geom && { raised: geom.raised, bounds }, nowMs);
+    if (geom) {
+        Object.assign(lastScores, fuseGestureScores(geom, mediaPipeGestureScores(res.gestures?.[0])));
+        lastSeenMs = nowMs;
+    }
+    // Only for a gesture already confirmed: one stray frame must not confirm one.
+    const scores = geom || (prevConfG && nowMs - lastSeenMs <= BLUR_GRACE_MS) ? lastScores : NO_SCORES;
+    const { gesture, bestName, bestScore } = updateGestureTemporal(scores, nowMs);
 
-        if (conf) {
-            const label = GESTURE_LABELS[conf] || conf.replace(/_/g, ' ').toUpperCase();
-            // Reset the smoothing filters BEFORE the first apply of a new gesture.
-            // Previously apply ran once with the previous gesture's filter state
-            // (emitting one frame of garbage), then reset, then applied a second
-            // time with the same timestamp -- double-applying every non-idempotent
-            // easing step on each transition.
-            if (conf !== prevConfG) {
-                resetGestureDynamics();
-                pulseRing();
-            }
-            applyGesture(conf, lm, mpTs, geom.handScale, dt);
-            setGestureName(label);
-            setNeuralStatus(label, 'var(--accent)');
-        } else {
-            const pct = Math.round(temporal.bestScore * 100);
-            setGestureName(temporal.bestScore > 0.42
-                ? `${GESTURE_LABELS[temporal.bestName] || temporal.bestName} ${pct}%`
-                : 'HAND DETECTED');
-            const framing = handFramingHint(lm, geom.handScale);
-            setNeuralStatus(framing || 'Tracking hand', framing ? 'var(--warning)' : 'var(--accent)');
-            wantAutoRotate = !reducedMotionQuery.matches;
-            isZoomingActive = false;
-            handInfl = approach(handInfl, 0, 0.10, dt);
+    if (gesture) {
+        wakeWhilePaused();
+        if (gesture !== prevConfG) {
+            // Before the first apply, so a new gesture takes hold where the hand is now.
+            resetGestureDynamics();
+            pulseRing();
+            setGestureName(GESTURE_LABELS[gesture]);
+            setNeuralStatus(GESTURE_MOVES[gesture], 'var(--accent)');
         }
-        prevConfG = conf;
+        // No landmarks: the hand was lost for a moment. Everything stays as it was until
+        // the gesture itself lets go.
+        if (lm) applyGesture(gesture, lm, res.timestamp, geom.handScale, dt);
     } else {
-        updateGestureTemporal(ZERO_SCORES_MUT, nowMs);
-        drawHand(null);
-        setGestureName('NO HAND');
-        setNeuralStatus('Waiting for a hand', 'var(--warning)');
-        resetGestureDynamics();
-        handInfl = approach(handInfl, 0, 0.18, dt);
-        if (handInfl < 0.002) handInfl = 0;
-        isZoomingActive = false;
+        if (prevConfG) resetGestureDynamics();
+        if (lm) {
+            const hint = handHint(geom.raised, bounds, geom.handScale);
+            setGestureName(bestScore > 0.42 ? `${GESTURE_LABELS[bestName]} ${Math.round(bestScore * 100)}%` : 'HAND DETECTED');
+            setNeuralStatus(hint || 'Point, palm or V', hint ? 'var(--warning)' : 'var(--accent)');
+            aimCursor(lm);
+        } else {
+            setGestureName('NO HAND');
+            setNeuralStatus('Show your hand', 'var(--warning)');
+        }
         wantAutoRotate = !reducedMotionQuery.matches;
-        prevConfG = null;
+        isZoomingActive = false;
+        handInfl = approach(handInfl, 0, lm ? 0.10 : 0.18, dt);
+        if (handInfl < 0.002) handInfl = 0;
     }
+    prevConfG = gesture;
+    showHand(Boolean(gesture || (geom && geom.raised >= RAISED)), gesture);
 }
 
-async function loadMainMediaPipeModule() {
-    if (mainMediaPipeModule) return mainMediaPipeModule;
-    let lastError = null;
-    for (const url of MP_BUNDLES) {
-        try {
-            mainMediaPipeModule = await withNetworkTimeout(import(url), 'MediaPipe module', 10000);
-            return mainMediaPipeModule;
-        } catch (error) { lastError = error; }
+// ── Where the hand is, on the picture itself ───────────────────────────────────
+const handCursorEl = document.getElementById('hand-cursor');
+const handCursorLabel = document.getElementById('hand-cursor-label');
+const handGuideItems = [...document.querySelectorAll('#hand-guide [data-gesture]')];
+
+function showHand(seen, gesture) {
+    if (seen && !hand.seen) { hand.x = hand.target.x; hand.y = hand.target.y; }
+    if (seen !== hand.seen) handCursorEl.classList.toggle('active', seen);
+    if (gesture !== hand.gesture) {
+        handCursorEl.dataset.gesture = gesture || '';
+        for (const item of handGuideItems) item.classList.toggle('active', item.dataset.gesture === gesture);
     }
-    throw lastError || new Error('MediaPipe module unavailable');
+    hand.seen = seen;
+    hand.gesture = gesture;
 }
 
-// The .task model ships as a TFLite flatbuffer (4-byte size prefix + "TFL3" at
-// offset 4) OR, for the newer model zoo bundles, as a nested ZIP archive (outer
-// bundle -> inner .task files -> .tflite members) that the MediaPipe WASM runtime
-// inflates itself. Both are legitimate, so the poison check accepts either
-// signature. This catches the single worst failure mode of the cache layer: a
-// captive portal or CDN error page returned with HTTP 200, cached permanently,
-// and then handed to MediaPipe as "model bytes" forever after.
-const MP_MODEL_MIN_BYTES = 1 << 20; // the float16 recognizer bundle is ~8 MB
-function looksLikeTfliteModel(bytes) {
-    if (!bytes || bytes.byteLength < MP_MODEL_MIN_BYTES) return false;
-    // "TFL3" flatbuffer at offset 4
-    if (bytes[4] === 0x54 && bytes[5] === 0x46 && bytes[6] === 0x4C && bytes[7] === 0x33) return true;
-    // ZIP local-file header "PK\x03\x04" (offset 0 in a plain archive; this
-    // bundle variant carries a 2-byte prefix before the signature)
-    for (let i = 0; i <= 2; i++) {
-        if (bytes[i] === 0x50 && bytes[i + 1] === 0x4B && bytes[i + 2] === 0x03 && bytes[i + 3] === 0x04) return true;
-    }
-    return false;
-}
-
-async function fetchCachedModelBytes() {
-    let cache = null;
-    try {
-        if ('caches' in window) {
-            const keys = await caches.keys();
-            await Promise.all(keys
-                .filter(k => k.startsWith('quantum-singularity-mediapipe-') && k !== MP_MODEL_CACHE)
-                .map(k => caches.delete(k)));
-            cache = await caches.open(MP_MODEL_CACHE);
-            const cached = await cache.match(MP_MODEL);
-            if (cached) {
-                setNeuralStatus('Loading cached gesture model', 'var(--warning)');
-                const bytes = new Uint8Array(await cached.arrayBuffer());
-                if (looksLikeTfliteModel(bytes)) return bytes;
-                // Poisoned entry: evict and fall through to a fresh download.
-                console.warn('[NeuralLink] cached gesture model failed validation, refetching');
-                try { await cache.delete(MP_MODEL); } catch (_) {}
-            }
-        }
-    } catch (_) { cache = null; }
-
-    setNeuralStatus('Downloading gesture model once', 'var(--warning)');
-    const controller = new AbortController();
-    let timedOut = false;
-    const timer = setTimeout(() => { timedOut = true; controller.abort(); }, NETWORK_TIMEOUT_MS);
-    try {
-        const response = await fetch(MP_MODEL, { cache: 'default', mode: 'cors', signal: controller.signal });
-        if (!response.ok) throw new Error(`Gesture model download failed: HTTP ${response.status}`);
-        // Read the body to completion first, then write to CacheStorage from the
-        // buffer. Cloning the Response and draining both branches concurrently
-        // forces the browser to buffer the whole ~8 MB body and serialises the
-        // cache write ahead of the bytes we actually need.
-        const bytes = new Uint8Array(await response.arrayBuffer());
-        if (!looksLikeTfliteModel(bytes)) {
-            throw new Error('Gesture model response was not a valid TFLite model');
-        }
-        if (cache) {
-            try {
-                await cache.put(MP_MODEL, new Response(bytes, {
-                    headers: { 'Content-Type': 'application/octet-stream' }
-                }));
-            } catch (_) {}
-        }
-        return bytes;
-    } catch (error) {
-        if (timedOut) {
-            const timeoutError = new Error('Gesture model network request timed out');
-            timeoutError.name = 'TimeoutError';
-            throw timeoutError;
-        }
-        throw error;
-    } finally { clearTimeout(timer); }
-}
-
-async function initializeMainThreadBackend() {
-    const { GestureRecognizer, FilesetResolver } = await loadMainMediaPipeModule();
-    const model = await fetchCachedModelBytes();
-    setNeuralStatus('Loading gesture engine', 'var(--warning)');
-    let lastError = null;
-    // forVisionTasks() only builds file names; MediaPipe downloads the WASM runtime
-    // later, inside createFromOptions(). Each mirror therefore has to be tried through
-    // that call. Falling back on forVisionTasks() alone never reached the second one.
-    for (const root of MP_WASM_ROOTS) {
-        try {
-            const vision = await FilesetResolver.forVisionTasks(root);
-            await probeWasmRoot(vision.wasmLoaderPath);
-            mainRecognizer = await createRecognizer(GestureRecognizer, vision, model);
-            break;
-        } catch (error) {
-            lastError = error;
-            console.warn(`[NeuralLink] gesture engine unavailable from ${new URL(root).host}`, error);
-        }
-    }
-    if (!mainRecognizer) throw lastError;
-    neuralBackend = 'main';
-    mainInferenceErrors = 0;
-    currentInferenceFPS = Math.min(baselineInferenceFPS, isMobile ? 12 : 15);
-}
-
-// createFromOptions() has no timeout, so a host that hangs would hold the camera in
-// "starting" for good. The loader script is small and is then reused from the HTTP cache.
-async function probeWasmRoot(loaderUrl) {
-    const controller = new AbortController();
-    try {
-        await withNetworkTimeout(fetch(loaderUrl, { mode: 'cors', signal: controller.signal }).then((response) => {
-            if (!response.ok) throw new Error(`MediaPipe WASM runtime: HTTP ${response.status}`);
-            return response.arrayBuffer();
-        }), 'MediaPipe WASM runtime', 12000);
-    } finally { controller.abort(); }
-}
-
-// MediaPipe may take ownership of (and detach) the buffer it is handed, so each
-// delegate attempt gets its own copy. Reusing one array meant the CPU fallback
-// could receive a detached buffer and fail on exactly the machines that need it.
-// A software renderer skips the GPU delegate (see visionDelegates).
-async function createRecognizer(GestureRecognizer, vision, model) {
-    let lastError = null;
-    for (const delegate of qualityProfile.visionDelegates) {
-        try {
-            const recognizer = await GestureRecognizer.createFromOptions(vision, {
-                runningMode: 'VIDEO', numHands: 1,
-                minHandDetectionConfidence: 0.50,
-                minHandPresenceConfidence: 0.50,
-                minTrackingConfidence: 0.50,
-                cannedGesturesClassifierOptions: { maxResults: -1, scoreThreshold: 0 },
-                baseOptions: { modelAssetBuffer: model.slice(), delegate }
-            });
-            setBackendBadge(`on-device · ${delegate}`);
-            return recognizer;
-        } catch (error) {
-            // A script that fails to load rejects with a bare Event.
-            lastError = error instanceof Error ? error : new Error('MediaPipe WASM runtime could not be loaded');
-            console.warn(`[NeuralLink] ${delegate} delegate unavailable`, lastError);
-        }
-    }
-    throw lastError;
+let handLabelText = '';
+/** Once per drawn frame, so the cursor glides between readings of the camera. */
+function moveHandCursor(dt) {
+    if (!hand.seen) return;
+    const ease = 1 - Math.exp(-dt / 0.045);
+    hand.x += (hand.target.x - hand.x) * ease;
+    hand.y += (hand.target.y - hand.y) * ease;
+    const text = hand.gesture === 'Open_Palm' ? `Zoom ${(restingRadius() / targetCameraRadius).toFixed(1)}x`
+        : hand.gesture === 'Victory' ? `Turbulence ${Math.round(uiV.chaos * 50)}%`
+        : '';
+    if (text !== handLabelText) handCursorLabel.textContent = handLabelText = text;
+    // At the edges the ring and its label stay whole.
+    const marginX = text ? 66 : 24, marginBottom = text ? 48 : 24;
+    const x = clamp((hand.x + 1) / 2 * innerWidth, marginX, innerWidth - marginX);
+    const y = clamp((1 - hand.y) / 2 * innerHeight, 24, innerHeight - marginBottom);
+    handCursorEl.style.translate = `${x.toFixed(1)}px ${y.toFixed(1)}px`;
 }
 
 async function initializeGestureBackend() {
-    setNeuralStatus('Loading gesture engine', 'var(--warning)');
-    await initializeMainThreadBackend();
+    const engine = await createGestureEngine({
+        delegates: qualityProfile.visionDelegates,
+        onStatus: (text) => setNeuralStatus(text, 'var(--warning)'),
+        onChange: showEngine
+    });
+    inferenceErrors = 0;
+    return engine;
 }
+function showEngine(engine) { setBackendBadge(`on device, ${engine.delegate}`); }
 
 function disposeGestureBackend() {
-    try { mainRecognizer?.close?.(); } catch (_) {}
-    mainRecognizer = null;
-    neuralBackend = 'none';
+    gestureEngine?.close();
+    gestureEngine = null;
     setBackendBadge('camera off');
 }
 
@@ -1438,36 +1288,53 @@ function nextMediaPipeTimestamp(metadata) {
     return ts;
 }
 
-// recognizeForVideo() is a synchronous blocking WASM call, so this function has no
-// await points and needs no re-entrancy guard; the previous `frameCaptureBusy` flag
-// could never actually be observed as true and was dead weight.
-function submitGestureFrame(callbackNow, metadata) {
+// Readings per second. A camera delivers 30 frames; asking for 24 of them gets every
+// second one. With nobody in view there is nothing to be quick about, and looking for a
+// hand is the expensive part. On the page itself a reading holds up the picture.
+const SEARCH_AFTER_MS = 2500;
+function readingsPerSecond(now) {
+    if (gestureEngine.place === 'page') return isMobile ? 10 : 15;
+    return now - lastSeenMs > SEARCH_AFTER_MS ? Math.min(15, qualityProfile.inferenceFpsCap) : qualityProfile.inferenceFpsCap;
+}
+
+// A camera frame that arrived while the last was still being read. Reading it as soon as
+// the engine is free, rather than waiting for the one after, saves half a frame each time.
+let frameWaiting = null;
+
+async function submitGestureFrame(callbackNow, metadata) {
     if (neuralState !== 'on' || document.hidden || vidEl.readyState < 2) return;
-    if (callbackNow - lastInference < 1000 / Math.max(1, currentInferenceFPS)) return;
+    const engine = gestureEngine;
+    if (!engine) return;
+    if (engine.busy) { frameWaiting = metadata; return; }
+    frameWaiting = null;
+    // A few ms of grace: camera frames do not arrive exactly on time.
+    if (callbackNow - lastInference < 1000 / readingsPerSecond(callbackNow) - 6) return;
     lastInference = callbackNow;
 
-    if (!mainRecognizer) return;
-
-    // Keep the landmark->NDC mapping isotropic even if the camera renegotiates
+    // Keep the landmark->screen mapping isotropic even if the camera renegotiates
     // its resolution mid-session.
     if (vidEl.videoWidth > 0 && vidEl.videoHeight > 0) {
         gestureFrameAspect = vidEl.videoWidth / vidEl.videoHeight;
     }
 
-    const mpTs = nextMediaPipeTimestamp(metadata);
-    const started = performance.now();
+    const timestamp = nextMediaPipeTimestamp(metadata);
     try {
-        const result = mainRecognizer.recognizeForVideo(vidEl, mpTs);
-        mainInferenceErrors = 0;
-        handleGestureResult(result, performance.now() - started, mpTs);
+        const result = await engine.recognize(vidEl, timestamp, attention.covered);
+        if (engine !== gestureEngine) return;
+        inferenceErrors = 0;
+        if (engine.place === 'page' && result.ms > 48) adaptiveQualityHint('inference-slow');
+        handleGestureResult({ ...result, timestamp });
     } catch (error) {
-        mainInferenceErrors++;
+        // Closed, or moved from CPU to GPU, while this frame was being read.
+        if (engine !== gestureEngine || error?.name === 'AbortError') return;
+        inferenceErrors++;
         console.warn('[NeuralLink] gesture inference error', error);
         setNeuralStatus(
-            mainInferenceErrors >= 3 ? 'Gesture engine error. Toggle camera to retry.' : 'Recovering gesture inference',
+            inferenceErrors >= 3 ? 'Gesture engine error. Toggle camera to retry.' : 'Recovering gesture inference',
             'var(--danger)'
         );
     }
+    if (frameWaiting) void submitGestureFrame(performance.now(), frameWaiting);
 }
 
 // Tracks which scheduling API owns `videoFrameCallbackId`. Previously the canceller
@@ -1481,14 +1348,14 @@ function scheduleVideoInference() {
         usingVideoFrameCallback = true;
         videoFrameCallbackId = vidEl.requestVideoFrameCallback((now, metadata) => {
             videoFrameCallbackId = null;
-            submitGestureFrame(now, metadata);
+            void submitGestureFrame(now, metadata);
             scheduleVideoInference();
         });
     } else {
         usingVideoFrameCallback = false;
         videoFrameCallbackId = requestAnimationFrame((now) => {
             videoFrameCallbackId = null;
-            submitGestureFrame(now, null);
+            void submitGestureFrame(now, null);
             scheduleVideoInference();
         });
     }
@@ -1551,18 +1418,19 @@ async function enableNeuralLink() {
         setNeuralStatus('Camera ready · loading gesture engine', 'var(--warning)');
 
         // Heavy MediaPipe/WASM/model loading begins only after permission succeeds.
-        await initializeGestureBackend();
-        if (session !== neuralSession) {
-            disposeGestureBackend();
-            return;
-        }
+        const engine = await initializeGestureBackend();
+        if (session !== neuralSession) { engine.close(); return; }
+        gestureEngine = engine;
+        showEngine(engine);
 
         neuralState = 'on';
+        document.body.classList.add('hand-tracking');
         cameraBtn.textContent = 'Disable camera';
         cameraBtn.classList.add('is-on');
         cameraBtn.setAttribute('aria-pressed', 'true');
         resetGestureTemporal();
         resetGestureDynamics();
+        attention.reset();
         lastInference = 0;
         lastMediaPipeTime = 0;
         mediaTimeOrigin = null;
@@ -1601,6 +1469,8 @@ function stopCameraTracks({ disposeBackend = true } = {}) {
     try { vidEl.pause(); } catch (_) {}
     vidEl.srcObject = null;
     neuralState = 'off';
+    document.body.classList.remove('hand-tracking');
+    showHand(false, null);
     cameraBtn.textContent = 'Enable camera';
     cameraBtn.classList.remove('is-on');
     cameraBtn.setAttribute('aria-pressed', 'false');
@@ -1612,22 +1482,20 @@ function stopCameraTracks({ disposeBackend = true } = {}) {
     isZoomingActive = false;
     wantAutoRotate = !reducedMotionQuery.matches;
     resetGestureDynamics();
-    // Reset every piece of gesture state so a re-enable starts clean. The
-    // inference-rate ratchet in particular used to be one-way: it could only ever
-    // be lowered, so toggling the camera repeatedly degraded tracking permanently.
-    mainInferenceErrors = 0;
+    attention.reset();
+    lastSeenMs = -Infinity;
+    inferenceErrors = 0;
     prevConfG = null;
     lastGestureTickMs = 0;
     lastMediaPipeTime = 0;
     mediaTimeOrigin = null;
     lastInference = 0;
-    currentInferenceFPS = baselineInferenceFPS;
     if (disposeBackend) disposeGestureBackend();
 }
 
 function disableNeuralLink() {
     stopCameraTracks({ disposeBackend: true });
-    setNeuralStatus('Camera off. Mouse and touch ready.');
+    setNeuralStatus(CAMERA_OFF);
 }
 
 cameraBtn.addEventListener('click', () => {
@@ -1640,7 +1508,7 @@ window.addEventListener('offline', () => {
     if (neuralState === 'starting') setNeuralStatus('Offline. Camera preview can run, but the gesture model may need network access.', 'var(--warning)');
 });
 window.addEventListener('online', () => {
-    if (neuralState === 'off') setNeuralStatus('Camera off. Mouse and touch ready.');
+    if (neuralState === 'off') setNeuralStatus(CAMERA_OFF);
 });
 
 // ═══════════════════════════════════════════
@@ -1677,6 +1545,7 @@ const audioOnsetOut = { bassAvg: 0, pulse: 0, cooldownUntil: 0 };
 
 function setAudioStatus(text, color = 'var(--text-3)') {
     audioStatusEl.textContent = text;
+    audioStatusEl.classList.toggle('idle', text === SOUND_OFF);
     audioStatusEl.style.color = color;
 }
 
@@ -1707,7 +1576,7 @@ function stopAudioTracks() {
 
 function disableAudioReactivity() {
     stopAudioTracks();
-    setAudioStatus('Sound off. Field responds to touch and vision only.');
+    setAudioStatus(SOUND_OFF);
 }
 
 async function enableAudioReactivity() {
@@ -2187,8 +2056,6 @@ function applyRenderScale(scale) {
     geo.setDrawRange(0, activeParticles);
     partMat.uniforms.uCoverage.value = pointSizeCompensation(activeParticles);
     sgeo.setDrawRange(0, Math.max(200, Math.floor(SN * starRatio)));
-    currentInferenceFPS = Math.round(lerp(isMobile ? (ultraLowTier ? 8 : 11) : (ultraLowTier ? 9 : 13), INFERENCE_FPS_CAP, detail));
-    if (neuralBackend === 'main') currentInferenceFPS = Math.min(currentInferenceFPS, isMobile ? 10 : 14);
 
     // Scale the post-processing cost with quality, not just the resolution.
     updateCinematicQuality(detail);
@@ -2276,7 +2143,7 @@ function animate(now = performance.now()) {
     if (u.uHandInfl.value < 0.002) {
         u.uHandPos.value.copy(attractorTarget);
     } else {
-        u.uHandPos.value.lerp(attractorTarget, 1 - Math.pow(0.0001, dt));
+        u.uHandPos.value.lerp(attractorTarget, 1 - Math.exp(-dt / (handActive ? 0.045 : 0.108)));
     }
 
     if (paletteTween) {
@@ -2340,6 +2207,7 @@ function animate(now = performance.now()) {
         }
     }
 
+    moveHandCursor(dt);
     orbit.update();
     settledRadius = camera.position.distanceTo(orbit.target);
     renderer.info.reset();
@@ -2555,8 +2423,11 @@ window.__qsGesture = Object.freeze({
     updateGestureTemporal,
     resetGestureTemporal,
     mediaPipeGestureScores,
-    handToNDC,
+    handToScreen: (x, y, out, viewAspect = camera.aspect) => handToScreen(x, y, gestureFrameAspect, viewAspect, out),
     applyGesture,
+    releaseGesture: resetGestureDynamics,
+    // Runs one reading of the camera through everything that follows it.
+    feed(result, nowMs) { neuralState = 'on'; document.body.classList.add('hand-tracking'); handleGestureResult(result, nowMs); },
     animationState: () => ({
         handInfl,
         handWorldPos: { x: handWorldPos.x, y: handWorldPos.y, z: handWorldPos.z },
@@ -2569,7 +2440,9 @@ window.__qsGesture = Object.freeze({
         uHandPos: { x: partMat.uniforms.uHandPos.value.x, y: partMat.uniforms.uHandPos.value.y, z: partMat.uniforms.uHandPos.value.z }
     }),
     THREE,
-    groundPlane,
+    camera,
+    hand: () => ({ ...hand, target: hand.target.toArray() }),
+    engine: () => gestureEngine && { place: gestureEngine.place, delegate: gestureEngine.delegate },
     thresholds: Object.freeze({
         GESTURE_ACTIVATE, GESTURE_SWITCH, GESTURE_HOLD,
         GESTURE_MARGIN, GESTURE_IDLE_MARGIN,

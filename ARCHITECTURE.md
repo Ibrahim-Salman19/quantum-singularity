@@ -6,16 +6,22 @@ Quantum Singularity is a static WebGL 2 application written as native ES modules
 
 ```mermaid
 flowchart TB
+    subgraph worker [Worker]
+        rec[MediaPipe GestureRecognizer<br/>WASM]
+    end
     subgraph browser [Browser main thread]
-        video[HTMLVideoElement<br/>webcam] -- requestVideoFrameCallback --> rec[MediaPipe GestureRecognizer<br/>WASM]
-        rec -- landmarks + categories --> cls[classifier.js<br/>geometry scores + fusion]
+        video[HTMLVideoElement<br/>camera] -- requestVideoFrameCallback --> eng[engine.js<br/>one frame at a time]
+        eng -- ImageBitmap --> rec
+        rec -- landmarks + categories --> cls[classifier.js<br/>which fingers are straight]
+        cls --> att[attention.js<br/>cover a resting hand]
+        att -. box to skip .-> eng
         cls --> sm[state-machine.js<br/>EMA + hysteresis]
-        sm --> map[Gesture mapping<br/>One-Euro, raycast, easing]
+        sm --> map[controls.js<br/>One-Euro, reach, grip]
         mic[Microphone] --> an[AnalyserNode FFT] --> dsp[dsp.js<br/>bands + onset]
         ptr[Pointer] --> map
         map --> uni[Uniforms]
         dsp --> uni
-        prof[device-profile.js<br/>tier + budgets] --> gov[Frame-time governor<br/>DPR, draw range, inference rate]
+        prof[device-profile.js<br/>tier + budgets] --> gov[Frame-time governor<br/>DPR, draw range]
     end
     uni --> gpu[Vertex shader: 6 procedural shapes, lens<br/>→ bloom → final pass → sRGB]
     gov -.-> gpu
@@ -25,13 +31,19 @@ flowchart TB
 
 | Module | Role | Depends on |
 | :--- | :--- | :--- |
-| `src/main.js` | Composition root: renderer, composer, UI, camera and microphone lifecycles, render loop, test surfaces | everything below, Three.js, MediaPipe |
+| `src/main.js` | Composition root: renderer, composer, UI, camera and microphone lifecycles, render loop, test surfaces | everything below, Three.js |
 | `src/core/math.js` | `clamp`, `lerp`, `approach` (frame-rate-independent exponential easing), `OneEuroFilter`, `createLcg` | none |
 | `src/core/device-profile.js` | `classifyGPU`, `pickTier`, `computeQualityProfile`, `parseQualityOverride` | none |
 | `src/core/quality-governor.js` | `createQualityGovernor`: turns frame times into quality steps | none |
 | `src/core/shape-morph.js` | `createShapeMorph`: which two shapes are blended, and by how much | none |
 | `src/core/gaussian.js` | `gaussianTaps`: blur weights that read two texels at a time | none |
 | `src/core/stage.js` | `createStage`: when the panels wait for the opening, show, and step back | none |
+| `src/gesture/engine.js` | `createGestureEngine`: downloads and caches the model, runs the recognizer in a worker, falls back to the page | `gesture/recognizer`, `gesture/delegate-trial`, MediaPipe |
+| `src/gesture/worker.js` | The worker: fetches MediaPipe with its hash checked, then answers one frame at a time | `gesture/recognizer`, MediaPipe |
+| `src/gesture/recognizer.js` | `openRecognizer`, `recognize`: the MediaPipe calls the worker and the page share | none |
+| `src/gesture/delegate-trial.js` | `createDelegateTrial`: whether to change from CPU to GPU or back | none |
+| `src/gesture/attention.js` | `createAttention`: which hand to cover so that the other one is found | none |
+| `src/gesture/controls.js` | `handToScreen`, `createHandFilter`, `createGrip`: what a recognised hand does | `core/math` |
 | `src/gesture/classifier.js` | `geometryGestureScores`, `mediaPipeGestureScores`, `fuseGestureScores` | `core/math` |
 | `src/gesture/state-machine.js` | `createGestureStateMachine`, `GESTURE_THRESHOLDS` | `core/math` |
 | `src/audio/dsp.js` | `computeAudioBandBins`, `computeAudioBands`, `detectAudioOnset` | `core/math` |
@@ -44,7 +56,7 @@ flowchart TB
 | `src/fonts.js` | Classic script: switches the web-font stylesheet on once it has loaded | DOM |
 | `vendor/three-0.185.1/` | The 9 Three.js files the app loads, copied unmodified from npm | none |
 
-The rule is to push side effects to the edges. Everything except `main.js` and the two loader scripts is free of DOM and Three.js, so the logic is unit-tested directly in Node (`tests/unit/`). The same functions are also exposed to browser tests as `window.__qsGesture` and `window.__qsAudio`.
+The rule is to push side effects to the edges. Everything except `main.js`, `gesture/engine.js`, `gesture/worker.js`, `render/bloom.js` and the two loader scripts is free of DOM and Three.js, so the logic is unit-tested directly in Node (`tests/unit/`). The same functions are also exposed to browser tests as `window.__qsGesture` and `window.__qsAudio`.
 
 ---
 
@@ -76,18 +88,19 @@ The rule is to push side effects to the edges. Everything except `main.js` and t
 
 ### Quality tiers
 
-| Tier | Chosen when | Desktop / mobile particles | DPR cap | Inference cap |
-| :--- | :--- | ---: | ---: | ---: |
-| minimal | software renderer; or ≤ 2 GB memory with ≤ 2 cores; or Data Saver on mobile | 28,000 / 18,000 | 1.0 | 12 Hz |
-| low | integrated GPU, ≤ 4 GB memory, ≤ 4 cores, or Data Saver | 48,000 / 30,000 | 1.25 / 1.15 | 18 / 20 Hz |
-| medium | otherwise | 82,000 / 52,000 | 1.75 / 1.6 | 26 / 20 Hz |
-| high | discrete GPU (or an unreported GPU with ≥ 10 cores) not ruled out above | 110,000 / 52,000 | 2.0 / 1.6 | 26 / 20 Hz |
+| Tier | Chosen when | Desktop / mobile particles | Planned DPR | Sharpest DPR | Camera readings |
+| :--- | :--- | ---: | ---: | ---: | ---: |
+| minimal | software renderer; or ≤ 2 GB memory with ≤ 2 cores; or Data Saver on mobile | 28,000 / 18,000 | 1.0 | 1.25 | 24 /s |
+| low | integrated GPU, ≤ 4 GB memory, ≤ 4 cores, or Data Saver | 48,000 / 30,000 | 1.25 / 1.15 | 1.6 / 1.75 | 30 /s |
+| medium | otherwise | 82,000 / 52,000 | 1.75 / 1.6 | 2.0 | 30 /s |
+| high | discrete GPU (or an unreported GPU with ≥ 10 cores) not ruled out above | 110,000 / 52,000 | 2.0 / 1.6 | 2.0 | 30 /s |
 
-At runtime a governor (`core/quality-governor.js`) compares the measured frame rate with the target (58 FPS on desktop, 50 on mobile and minimal, or what the display can show if that is less). It steps the pixel ratio and the draw range, with a dead zone and a cooldown, and the inference rate drops (down to 8-9 Hz on the minimal tier) when frames are slow. Three rules keep it from giving quality away for nothing:
+At runtime a governor (`core/quality-governor.js`) compares the measured frame rate with the target (58 FPS on desktop, 50 on mobile and minimal, or what the display can show if that is less). It steps the pixel ratio and the draw range, with a dead zone and a cooldown. Four rules keep it from giving quality away for nothing, or keeping quality the device cannot afford:
 
 - **The display's refresh rate is estimated from the 10th percentile of frame times**, so one early frame cannot make a 60 Hz panel look like a 144 Hz one that is falling behind.
 - **A frame-rate cap is recognised.** If the lowest quality is less than 1.15 times faster than the highest, resolution is not what limits the rate (a 30 FPS battery saver, for example), and full quality is restored.
-- **Raising quality is a trial.** If the frame rate falls again the step is undone, and the wait before the next attempt doubles. Without this the governor oscillated on hardware that can almost hold the target.
+- **The plan is not the limit.** A device that holds its full frame rate at the planned resolution goes on to the sharper one. Quality above the plan is kept only at full frame rate, so a phone that slows down as it warms up gives that up first.
+- **Raising quality is a trial.** Steps grow while they succeed. If the frame rate falls the step is undone, and the wait before the next attempt doubles. Without this the governor oscillated on hardware that can almost hold the target.
 
 `?quality=` pins a tier and disables the governor. Render targets are reallocated once per quality step.
 
@@ -95,17 +108,15 @@ At runtime a governor (`core/quality-governor.js`) compares the measured frame r
 
 ## 3. Gesture pipeline
 
-- **Scheduling**: `requestVideoFrameCallback` drives `recognizeForVideo` on new camera frames, rate-limited by the governor. Media timestamps are rebased onto `performance.now()` and kept strictly monotonic.
+- **Scheduling**: `requestVideoFrameCallback` hands new camera frames to the engine, which reads one at a time. A frame that arrives while the last is being read is taken as soon as the engine is free, so no time is lost waiting for the one after. With no hand in sight for 2.5 s the rate drops to 15 a second. Media timestamps are rebased onto `performance.now()` and kept strictly monotonic.
+- **Where it runs**: in a module worker, so a reading that takes 60 ms does not cost the picture four frames. The worker fetches MediaPipe itself and checks its hash, because import maps do not reach workers. If the worker cannot start, the recognizer runs on the page, at 10 to 15 readings a second.
+- **CPU or GPU**: a phone's or laptop's GPU is busy with the field, so the CPU is tried first there, and the GPU first on discrete cards. If the first is slow (over 65 ms a reading) the other is tried, and the faster one stays. Each attempt gets a worker of its own, since MediaPipe's runtime loads only once in each.
 - **Model**: `gesture_recognizer.task` (float16). The camera permission is requested before the model downloads. The model is validated by its file signature (`TFL3` or ZIP) and a size floor, then cached in CacheStorage. A cached file that fails validation is evicted.
-- **Geometry classifier**: branch-free joint angles, PIP/DIP straightness (`EXT_UNKNOWN = 0.5` for occluded joints) and palm-basis normal quality `q`, scored for `Pointing_Up`, `Open_Palm` and `Victory`. It is scale-invariant and tolerates malformed input.
-- **Fusion**: `wGeom = 0.30 + 0.16q`. Three conditions can raise the score:
-  - both classifiers agree
-  - the model is highly confident
-  - the geometry is unambiguous on a well-presented palm
-
-  A `None` veto comes from the model, or from canned negative labels (fist, thumbs up or down, "I love you").
-- **Temporal state machine**: asymmetric EMA (τ 45 ms attack, 130 ms release). Activation needs a score ≥ 0.64 with a 0.09 lead, held for 85 ms. A switch needs ≥ 0.74 and a 0.10 margin over the incumbent. Release comes after 200 ms below 0.44, accumulated independently of the challenger, so a flickering challenger cannot block release. Each sample contributes at most 64 ms (0.75 × 85 ms) toward confirmation, so two agreeing samples are always required, even at 8 Hz.
-- **Mappings**: the `Pointing_Up` fingertip is raycast onto a camera-facing plane through `orbit.target` (aspect-correct, mirrored NDC). `Open_Palm` maps apparent hand size in image space to orbit radius. `Victory` maps horizontal hand position to Chaos (0-2).
+- **Shape**: each finger gets a straightness from three signs that fail in different ways: the bend at its middle joint, how far the tip reaches from the wrist, and whether it still runs the way the palm does. A gesture's score is mostly its worst finger, so three right fingers cannot hide a wrong one. `Open_Palm` and `Victory` also need a raised hand, `Open_Palm` a palm that is not edge-on, and `Victory` a thumb that is not out (that is a count of three). Missing or non-finite landmarks are tolerated.
+- **Trained classifier**: it can only help. Above 0.70 it lifts a gesture whose shape scored over 0.30 to 0.80. Its "None" is ignored, because on photographs it says so of most hands shown from the back.
+- **Resting hand**: the model reports one hand. When that one hangs at rest for 300 ms, its box is painted over in the frames that follow, for 1.5 s at a time, and the model finds the other hand.
+- **Temporal state machine**: asymmetric EMA (τ 45 ms attack, 130 ms release). Activation needs a score ≥ 0.64 with a 0.09 lead, held for 85 ms. A switch needs ≥ 0.74 and a 0.10 margin over the incumbent. Release comes after 200 ms below 0.44, accumulated independently of the challenger, so a flickering challenger cannot block release. Each sample contributes at most 64 ms (0.75 × 85 ms) toward confirmation, so two agreeing samples are always required, even at 8 a second. A confirmed gesture survives 250 ms without a hand, which is what a fast movement does to the camera.
+- **Mappings**: the middle 72 % by 50 % of the camera frame covers the whole screen, so no edge needs a hand half out of the picture. `Pointing_Up` puts the fingertip there and raycasts it onto a camera-facing plane through `orbit.target`. `Open_Palm` and `Victory` take hold of the current zoom and Chaos and change them only as the hand moves from where it started, past a small dead zone. All go through One-Euro filters that open with speed. A ring on the picture shows where the hand is and what it is doing.
 
 ---
 
@@ -145,7 +156,7 @@ At runtime a governor (`core/quality-governor.js`) compares the measured frame r
 
 - **Static files only**: no Functions, Middleware or server-side code.
 - **Three.js is vendored**: the 9 files the app loads (800 KB, about a quarter of that compressed) are committed under `vendor/` and served from the same origin with a one-year immutable cache. They used to come from a CDN, which made the whole page depend on a second host: when that request stalled, nothing worked and nothing said so. `npm run vendor` copies them from `node_modules` and updates the import map, the preloads and the CSP hash.
-- **MediaPipe stays on a CDN**: it is about 12 MB with its WASM and is needed only once the camera is enabled. Version 0.10.35 loads from jsdelivr, with unpkg as a fallback.
+- **MediaPipe stays on a CDN**: it is about 12 MB with its WASM and is needed only once the camera is enabled. Version 0.10.35 loads from jsdelivr, with unpkg as a fallback. The worker loads it as a `blob:` made from bytes whose hash was checked, which is why the CSP allows `blob:` scripts.
 - **Import map with SRI**: every library module carries a `sha384` hash: all 9 Three.js files, including the ones imported by other files, and MediaPipe's `vision_bundle.mjs` from both CDNs. The static audit walks the import graph, recomputes each vendored file's hash, and compares the files with the installed npm release. MediaPipe's own loader fetches its WASM files, and does so without a hash check. Enforcement requires Chrome 127+, Firefox 138+ or Safari 18.4+; older browsers ignore the integrity map.
 - **Strict CSP**: `script-src` has no `'unsafe-inline'`. The app moved from one inline module to `src/`, which left the import map as the only inline script. Because it changes only when a dependency does, it is allowed by its SHA-256, and the static audit recomputes the hash so an edited import map cannot silently blank the production site. The async web-font `onload` trick was replaced with a plain stylesheet link, because inline event handlers are blocked. `tests/csp.spec.ts` boots the whole app under the exact production headers and fails on any `securitypolicyviolation`; a negative control with a corrupted hash fails as expected.
 - **Other headers**: HSTS (2 years), `nosniff`, `X-Frame-Options: DENY`, COOP `same-origin`, `Referrer-Policy`, and a Permissions-Policy restricting camera and microphone to this origin.
@@ -158,5 +169,5 @@ At runtime a governor (`core/quality-governor.js`) compares the measured frame r
 
 See [VALIDATION.md](./VALIDATION.md). There are three layers, all gated in CI:
 - a 13-check static audit
-- 183 Node unit tests with coverage thresholds
-- 130 Playwright browser tests on headless Chromium with SwiftShader
+- 233 Node unit tests with coverage thresholds
+- 135 Playwright browser tests on headless Chromium with SwiftShader

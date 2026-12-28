@@ -20,7 +20,7 @@ test.describe('Tab hide teardown & restore', () => {
     await expect
       .poll(async () => page.locator('#camera-toggle').textContent(), { timeout: 150000 })
       .toContain('Disable camera');
-    await expect(page.locator('#backend-badge')).toContainText('on-device');
+    await expect(page.locator('#backend-badge')).toContainText('on device');
 
     // Simulate the tab going hidden (document.hidden is not directly settable).
     await page.evaluate(() => {
@@ -42,7 +42,7 @@ test.describe('Tab hide teardown & restore', () => {
     await expect
       .poll(async () => page.locator('#camera-toggle').textContent(), { timeout: 150000 })
       .toContain('Disable camera');
-    await expect(page.locator('#backend-badge')).toContainText('on-device');
+    await expect(page.locator('#backend-badge')).toContainText('on device');
   });
 
   test('a camera that was off before hiding stays off on return', async ({ page }) => {

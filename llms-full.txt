@@ -12,7 +12,7 @@
 Quantum Singularity renders up to 110,000 particles in WebGL 2 and lets visitors steer them with three input channels that run entirely in the browser:
 
 1. **Pointer**: mouse or touch, raycast onto a camera-facing interaction plane, acting as an attractor.
-2. **Hand gestures**: MediaPipe Tasks Vision (WASM) fused with a hand-written landmark-geometry classifier.
+2. **Hand gestures**: MediaPipe Tasks Vision (WASM, in a worker) finds the hand; a hand-written classifier reads its shape.
 3. **Microphone**: Web Audio FFT split into four bands plus an adaptive onset detector.
 
 It is a static site of native ES modules (`index.html` + `src/`) with an import map and no build step. There is no backend. Three.js is vendored and served from the same origin. On load the only external requests are to Google Fonts. After the visitor grants camera access, MediaPipe is loaded from a pinned CDN version (module and WASM runtime) and the gesture model is downloaded once from Google model storage, then cached.
@@ -30,7 +30,13 @@ It is a static site of native ES modules (`index.html` + `src/`) with an import 
 | `src/core/shape-morph.js` | Which two shapes are blended, and by how much | yes |
 | `src/core/gaussian.js` | Blur weights that read two texels at a time | yes |
 | `src/core/stage.js` | When the panels wait for the opening, show, and step back when idle | yes |
-| `src/gesture/classifier.js` | Landmark geometry scores, MediaPipe category adapter, fusion | yes |
+| `src/gesture/engine.js` | Downloads the model, runs the recognizer in a worker, falls back to the page | no |
+| `src/gesture/worker.js` | The worker | no |
+| `src/gesture/recognizer.js` | The MediaPipe calls the worker and the page share | yes |
+| `src/gesture/delegate-trial.js` | Whether the CPU or the GPU reads hands faster here | yes |
+| `src/gesture/attention.js` | Covers a resting hand so that the raised one is found | yes |
+| `src/gesture/controls.js` | Hand to screen, smoothing, holding a value until the hand moves | yes |
+| `src/gesture/classifier.js` | Which fingers are straight, which gesture that makes, second opinion from MediaPipe | yes |
 | `src/gesture/state-machine.js` | EMA + hysteresis temporal debouncer | yes |
 | `src/audio/dsp.js` | FFT bin mapping, band levels, onset detection | yes |
 | `src/state/share-link.js` | URL-hash scene serialisation and validation | yes |
@@ -78,26 +84,23 @@ Particles are additive, oriented Gaussian streaks in linear light. A sprite draw
 
 ## 4. Gesture pipeline
 
-1. **Inference**: `GestureRecognizer.recognizeForVideo` on each new camera frame (`requestVideoFrameCallback`), rate-capped per tier (12-26 Hz, lowered further when frame time is poor). MediaPipe timestamps are kept strictly monotonic.
-2. **Geometry classifier**: joint angles, PIP/DIP straightness, fingertip separation and a palm-normal quality `q ∈ [0, 1]` scored for `Pointing_Up`, `Open_Palm` and `Victory`. Missing or non-finite landmarks are tolerated.
-3. **Fusion**: `wGeom = 0.30 + 0.16q`, `score = wGeom·g + (1 − wGeom)·m`, then:
-   - agreement (g > 0.80 and m > 0.55) raises the score to at least `0.84 + 0.14·min(g, m)`
-   - a very confident model (m > 0.82) raises it to at least `0.74 + 0.22m`
-   - unambiguous geometry on a well-presented palm (g > 0.88, q > 0.75) raises it to at least `0.70 + 0.10g`
-   - a model "None" > 0.70 with g < 0.72 multiplies it by 0.72 (a veto)
-
-   Canned negative labels (fist, thumbs, "I love you") also count as None.
-4. **Temporal state machine**: asymmetric EMA (τ = 45 ms attack, 130 ms release), then:
+1. **Reading**: `GestureRecognizer.recognizeForVideo` in a module worker, on each new camera frame (`requestVideoFrameCallback`), up to 24-30 a second and 15 while no hand is in sight. If the worker cannot start it runs on the page at 10-15 a second. Phones and integrated GPUs start on the CPU, discrete GPUs on the GPU; if a reading takes over 65 ms the other is tried and the faster kept. MediaPipe timestamps are kept strictly monotonic.
+2. **Shape**: each finger's straightness comes from the bend at its middle joint, how far its tip reaches from the wrist, and whether it still runs the way the palm does. A gesture scores `0.6 × worst finger + 0.4 × mean`. `Open_Palm` and `Victory` need a raised hand, `Open_Palm` a palm that is not edge-on, `Victory` a thumb that is not out. Missing or non-finite landmarks are tolerated.
+3. **Second opinion**: MediaPipe's own classifier above 0.70 lifts a gesture whose shape scored over 0.30 to 0.80. It cannot veto: its "None" is ignored.
+4. **Resting hand**: a hand that hangs at rest for 300 ms is painted over in the following frames so that the model finds the other one.
+5. **Temporal state machine**: asymmetric EMA (τ = 45 ms attack, 130 ms release), then:
    - activate ≥ 0.64 with a 0.09 lead over the runner-up, held for 85 ms
    - switch ≥ 0.74 and ≥ incumbent + 0.10
    - release after 200 ms below 0.44
 
-   Each sample contributes at most 0.75 × 85 ms toward confirmation, so a gesture always needs two agreeing samples, even at 8 Hz inference or after a stall.
-5. **Mapping**:
-   - `Pointing_Up` raycasts the index fingertip, through an aspect-correct, mirrored NDC mapping, onto the interaction plane as an attractor.
-   - `Open_Palm` maps apparent hand size (image space) to camera distance.
-   - `Victory` maps horizontal hand position to Chaos (0-2).
+   Each sample contributes at most 0.75 × 85 ms toward confirmation, so a gesture always needs two agreeing samples, even at 8 readings a second or after a stall. A confirmed gesture survives 250 ms without a hand.
+6. **Mapping**: the middle 72 % by 50 % of the camera frame covers the whole screen.
+   - `Pointing_Up` raycasts the index fingertip onto the interaction plane as an attractor.
+   - `Open_Palm` changes the camera distance as the hand comes closer or moves away, starting from the current distance.
+   - `Victory` changes Chaos (0-2) as the hand slides sideways, starting from the current value.
    - All mappings go through One-Euro filters and frame-rate-independent easing.
+
+Measured on photographs the limits were not set on (HaGRID sample, CC BY-SA 4.0), the right gesture is named for 98.7 % of 858 hands, and some gesture is seen in 4.5 % of 1,580 hands making another shape. Method and limits: VALIDATION.md.
 
 ---
 
@@ -120,14 +123,14 @@ Bass also swells the field radially. **Onset**: a pulse fires when `bass > 1.4 �
 
 `classifyGPU` reads `WEBGL_debug_renderer_info` and sorts the renderer into software (SwiftShader, llvmpipe, Microsoft Basic Render Driver), discrete, integrated or unknown. `pickTier` combines that with `deviceMemory`, `hardwareConcurrency`, `saveData` and the device class:
 
-| Tier | Desktop particles | Mobile particles | DPR cap (desktop) | Inference cap |
-| :--- | ---: | ---: | ---: | ---: |
-| minimal | 28,000 | 18,000 | 1.0 | 12 Hz |
-| low | 48,000 | 30,000 | 1.25 | 18 Hz |
-| medium | 82,000 | 52,000 | 1.75 | 26 Hz |
-| high | 110,000 | 52,000 | 2.0 | 26 Hz |
+| Tier | Desktop particles | Mobile particles | Planned DPR (desktop / mobile) | Sharpest DPR (desktop / mobile) | Camera readings |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| minimal | 28,000 | 18,000 | 1.0 | 1.25 | 24 /s |
+| low | 48,000 | 30,000 | 1.25 / 1.15 | 1.6 / 1.75 | 30 /s |
+| medium | 82,000 | 52,000 | 1.75 / 1.6 | 2.0 | 30 /s |
+| high | 110,000 | 52,000 | 2.0 / 1.6 | 2.0 | 30 /s |
 
-At runtime a governor moves the pixel ratio and draw range toward the target frame rate (58 FPS on desktop, 50 on mobile and the minimal tier), with a dead zone and cooldown. The refresh rate is estimated from the 10th percentile of frame times. If the lowest quality is less than 1.15 times faster than the highest, something other than resolution limits the rate and full quality is restored. A raise that makes the frame rate fall is undone, and the wait before the next attempt doubles. `?quality=minimal|low|medium|high` (aliases: `ultra`, `potato`) pins a tier and disables the governor.
+At runtime a governor moves the pixel ratio and draw range toward the target frame rate (58 FPS on desktop, 50 on mobile and the minimal tier), with a dead zone and cooldown. The refresh rate is estimated from the 10th percentile of frame times. If the lowest quality is less than 1.15 times faster than the highest, something other than resolution limits the rate and full quality is restored. A device that holds its full frame rate at the planned resolution goes on to the sharper one, and gives that up first when it slows down. A raise that makes the frame rate fall is undone, and the wait before the next attempt doubles. `?quality=minimal|low|medium|high` (aliases: `ultra`, `potato`) pins a tier and disables the governor.
 
 ---
 
@@ -143,8 +146,8 @@ At runtime a governor moves the pixel ratio and draw range toward the target fra
 ## 8. Testing
 
 - **Static audit** (`scripts/static_audit.js`, 13 checks): module entry points, JS syntax, the module graph (relative imports resolve to real exports), unique DOM IDs, `getElementById` targets, library integrity (vendored files against their hashes and the npm release), the compact-layout breakpoint, topology binding consistency, test wiring (every spec file runs in CI, documented counts agree), the deploy set (no referenced file excluded by `.vercelignore`), header presence, the strict-CSP hash, and PWA assets.
-- **Unit** (`node --test`, 183 tests): every pure module. Coverage thresholds are enforced in CI (currently 99.8 % lines, 95.8 % branches, 100 % functions).
-- **Browser** (Playwright, 130 tests, headless Chromium with SwiftShader): gesture recognition on synthetic 21-landmark poses, the camera pipeline with a fake device, shader compilation, accessibility and focus traps, topology bindings, share links, zoom, pause and saved pictures, layout from phone to desktop, stalled and failed downloads, tab-hide teardown, first-run onboarding, the production CSP, and picture checks at the 110K-particle tier: no shape washes out or goes grey, the black hole has a dark shadow, a lensed arc and a brighter approaching side, the pointer moves the field, and the shapes fit on a phone.
+- **Unit** (`node --test`, 233 tests): every pure module. Coverage thresholds are enforced in CI (currently 100 % lines, 96.6 % branches, 100 % functions).
+- **Browser** (Playwright, 135 tests, headless Chromium with SwiftShader): gesture recognition on synthetic 21-landmark poses, the camera pipeline with a fake device, shader compilation, accessibility and focus traps, topology bindings, share links, zoom, pause and saved pictures, layout from phone to desktop, stalled and failed downloads, tab-hide teardown, first-run onboarding, the production CSP, and picture checks at the 110K-particle tier: no shape washes out or goes grey, the black hole has a dark shadow, a lensed arc and a brighter approaching side, the pointer moves the field, and the shapes fit on a phone.
 
 ```bash
 npm ci && npx playwright install chromium

@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+### Playing by hand
+- **Gestures are recognised.** On photographs of real hands the old version named 70 % of the gestures; this one names 98.7 % of 858 hands it was not tuned on. The back of the hand and a palm with the fingers together now work. The cost: some gesture is seen in 4.5 % of other hand shapes, up from 2.3 %. [VALIDATION.md](./VALIDATION.md#hand-gestures-on-photographs) has the method and its limits.
+- **Showing a hand changes nothing until it moves.** A palm used to jump the zoom and a V used to set the turbulence to wherever the hand was.
+- **A ring on the picture** shows where the hand is and what it is doing ("Zoom 1.4x", "Turbulence 60%"). A strip names the three gestures, and the status line says what to change: raise the hand, center it, come closer.
+- **The whole screen is within reach** without moving the hand to the edge of the camera's view, and the point follows the finger more closely.
+- **Hand tracking runs in a worker**, so the picture no longer stops for every camera reading. It falls back to the page where that fails, and times the CPU against the GPU to keep the faster one.
+- **The resting hand is ignored.** With both hands in view the tracker used to follow the wrong one in about a quarter of the photographs tried.
+- **A blurred frame does not drop the gesture**, and one stray frame does not start one.
+
+### Sharper where there is room
+- **Phones that hold their frame rate now get a sharper picture.** A 2x phone used to stay at 1.15x however fast it was. Extra sharpness is the first thing given up when a device slows down.
+
 ### The picture, rebuilt
 - **A black hole that bends light**: the disk, the stars and a new nebula backdrop go through one gravitational lens. The far side of the disk stands up over the shadow, a photon ring closes around it, and the side turning toward you is brighter.
 - **Shapes that match their names**: the lotus has petals, the tesseract has its 32 edges and 24 faces, the Clifford attractor is the iterated map, the Hopf fibration is made of linked circles, and the Lorenz butterfly is integrated instead of drawn from a formula that resembled it.
@@ -50,9 +62,9 @@
 
 ### Added
 - **Pause, Copy link, Save image and Reset buttons** in the control panel. These were keyboard-only, so phones and tablets had no way to use them.
-- **Tests**: 45 unit tests and 38 browser tests covering the changes above, except the GPU timer, which needs real hardware. `exposure.spec.ts` now looks at all six shapes, at the parts of the black hole, at what the pointer does and at the fit on a phone.
+- **Tests**: 96 more unit tests and 44 more browser tests covering the changes above, except the GPU timer, which needs real hardware. `exposure.spec.ts` now looks at all six shapes, at the parts of the black hole, at what the pointer does and at the fit on a phone.
 - **Static audit**: 13 checks. It now recomputes the hashes of the vendored files, compares them with the npm release, checks that the script and stylesheet agree on the layout breakpoint, and checks that every spec file runs in CI.
-- **End-to-end hand test**: the fake camera shows a photo of a V sign, and the test requires a confirmed VICTORY. The camera test before it only checked the no-hand state.
+- **End-to-end hand test**: the fake camera shows a photo of a V sign, and the test requires a confirmed V sign. The camera test before it only checked the no-hand state.
 
 ## [6.0.0] - 2026-11-22 (Modular Architecture, Unit-Tested Core, Strict CSP)
 

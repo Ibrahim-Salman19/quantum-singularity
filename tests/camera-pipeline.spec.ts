@@ -28,16 +28,16 @@ test.describe('Camera & Gesture Backend Pipeline', () => {
       })
       .toContain('Disable camera');
 
-    await expect(page.locator('#backend-badge')).toContainText('on-device');
+    await expect(page.locator('#backend-badge')).toContainText('on device');
     // After the first no-hand inference completes, the live status settles on
-    // "Waiting for a hand". Under system load a cold start can sit in "Hand
+    // "Show your hand". Under system load a cold start can sit in "Hand
     // tracking active" briefly, so poll generously.
     await expect
       .poll(async () => page.locator('#nstatus').textContent(), {
         timeout: 60000,
-        message: 'status should settle on "Waiting for a hand"'
+        message: 'status should settle on "Show your hand"'
       })
-      .toContain('Waiting for a hand');
+      .toContain('Show your hand');
   });
 
   test('camera toggle round-trips back to off and resets the status', async ({ page }) => {
@@ -72,5 +72,26 @@ test.describe('Camera & Gesture Backend Pipeline', () => {
     await page.click('#camera-toggle');
     await expect(page.locator('#camera-toggle')).toHaveText('Disable camera', { timeout: 90000 });
     expect(mirrored.size).toBe(1);
+  });
+
+  // Reading a frame takes tens of milliseconds. On the page that is a dropped frame of
+  // the field each time, so it belongs in a worker wherever one can run.
+  test('hands are read in a worker, or on the page where a worker cannot do it', async ({ page, browser }) => {
+    test.setTimeout(240000);
+    const start = async (p) => {
+      await p.goto('/', { waitUntil: 'load', timeout: 60000 });
+      await p.waitForFunction(() => (window as any).__qsReady === true, null, { timeout: 45000 });
+      await p.click('#camera-toggle');
+      await expect(p.locator('#camera-toggle')).toHaveText('Disable camera', { timeout: 90000 });
+      await expect(p.locator('#nstatus')).toHaveText('Show your hand', { timeout: 60000 });
+      return p.evaluate(() => (window as any).__qsGesture.engine().place);
+    };
+    expect(await start(page)).toBe('worker');
+    await page.close();
+
+    const old = await browser.newPage();
+    await old.addInitScript(() => { delete (window as any).Worker; });
+    expect(await start(old)).toBe('page');
+    await old.close();
   });
 });

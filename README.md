@@ -4,7 +4,7 @@
 
 **A particle field you play with your hands.**
 
-Up to 110,000 GPU particles that follow your gestures through the webcam, pulse with your music,<br>
+Up to 110,000 GPU particles that follow your hand through the camera, pulse with your music,<br>
 and swirl around your mouse, all computed in the browser and with nothing uploaded.
 
 [**▶ Open the live demo**](https://quantumsingularity.vercel.app/) &nbsp;·&nbsp; [How it works](#how-it-works) &nbsp;·&nbsp; [Architecture](./ARCHITECTURE.md) &nbsp;·&nbsp; [Validation report](./VALIDATION.md)
@@ -25,13 +25,13 @@ and swirl around your mouse, all computed in the browser and with nothing upload
 ## Try it in 30 seconds
 
 1. **Open the [live demo](https://quantumsingularity.vercel.app/)** and move your mouse (or drag a finger). The field winds up around it.
-2. **Click "Enable hand control"** and raise a hand to the webcam:
+2. **Click "Enable hand control"** and raise a hand to the camera:
 
    | Gesture | Effect |
    | :--- | :--- |
-   | ☝️ Point | Pull particles toward your fingertip |
-   | ✋ Open palm | Move your hand closer or further to zoom |
-   | ✌️ Victory | Slide sideways to add turbulence |
+   | ☝️ Point | The field winds up around your fingertip |
+   | ✋ Open palm | Push toward the camera to fly in, pull back to fly out |
+   | ✌️ V sign | Slide sideways to change the turbulence |
 
 3. **Click "Enable microphone"** and play some music. Bass swells the field, mids warm its colour, treble roughens it, and each beat sends a bright wave outward, at most three times a second.
 4. **Press `1`-`6`** to morph between six shapes (a lensing black hole, a lotus, a tesseract, the Clifford attractor, the Hopf fibration and the Lorenz attractor), `F` for a clean full-screen view and `H` for the guide.
@@ -48,12 +48,12 @@ Camera and microphone are opt-in. Video and audio are analysed on your device an
 | :--- | :--- |
 | **A black hole that bends light** | The accretion disk, the stars and the nebula behind them go through the same gravitational lens, so the far side of the disk stands up over the shadow and a photon ring closes around it. The side turning toward you is brighter, as Doppler beaming predicts. |
 | **Shapes that are what they are called** | The Clifford attractor is the iterated map, the Lorenz butterfly is integrated with Runge-Kutta, the Hopf fibres are linked circles from S³, and the tesseract has its 32 edges and 24 faces. |
-| **On-device ML, fused with geometry** | MediaPipe's gesture model is blended with a hand-written landmark classifier, weighted by how well the palm faces the camera, then debounced by a time-based state machine. |
+| **Hand control measured on photographs** | MediaPipe finds the hand, a hand-written classifier reads which fingers are straight, and a time-based state machine decides. Of 858 hands in photographs it was not tuned on, it names 98.7 % correctly; the blend it replaced managed 70 %. It runs in a worker, so the picture keeps moving. |
 | **The picture has the stage** | The field forms under the title alone, then the panels fade in. Leave the mouse still for seven seconds, or play with your hands, and they step back until you move it. |
 | **Zero CPU particle work** | The particle field has no position buffer. Every position is computed in the vertex shader from a shuffled index and a hash of its number, so the CPU uploads nothing per frame. |
 | **Frame-rate independent everywhere** | Smoothing, debouncing and easing run on elapsed seconds, not frame counts, and behave the same at 30 Hz and 144 Hz. This is pinned by tests at 30/60/120/144 Hz. |
-| **Adapts to the device** | GPU and device probing picks a tier at boot (software renderer, integrated or discrete GPU), then pixel ratio and particle count follow the measured frame time. Quality is only given up while that actually makes the display faster. |
-| **Tested like a product** | 183 unit tests (99.8 % line coverage of the logic modules), 130 browser tests in headless Chromium, and a 13-check static audit, all gated in CI. |
+| **Adapts to the device** | GPU and device probing picks a tier at boot (software renderer, integrated or discrete GPU), then pixel ratio and particle count follow the measured frame time. Quality is only given up while that actually makes the display faster, and a device with power to spare gets a sharper picture than its tier planned. |
+| **Tested like a product** | 233 unit tests (100 % line coverage of the logic modules), 135 browser tests in headless Chromium, and a 13-check static audit, all gated in CI. |
 | **Locked-down delivery** | Strict CSP with no `'unsafe-inline'` script, `sha384` hashes on every library module, HSTS and a same-origin camera/microphone policy. A browser test boots the app under the exact production headers. |
 | **No build step** | Native ES modules and an import map. Three.js is committed in `vendor/`, so the repository is the deployable site and runs without any CDN. |
 
@@ -64,11 +64,10 @@ Camera and microphone are opt-in. Video and audio are analysed on your device an
 ```mermaid
 flowchart LR
     subgraph input [Inputs, all on-device]
-        cam[Webcam] --> mp[MediaPipe gesture model<br/>WASM]
-        cam --> geo[Landmark geometry<br/>classifier]
-        mp --> fuse[Quality-weighted<br/>fusion]
-        geo --> fuse
-        fuse --> sm[Temporal state machine<br/>EMA + hysteresis]
+        cam[Camera] --> mp[MediaPipe hand model<br/>WASM, in a worker]
+        mp -- 21 landmarks --> geo[Shape classifier<br/>which fingers are straight]
+        mp -. second opinion .-> geo
+        geo --> sm[Temporal state machine<br/>EMA + hysteresis]
         mic[Microphone] --> fft[FFT] --> dsp[4-band DSP<br/>+ onset detector]
         mouse[Mouse / touch]
     end
@@ -93,9 +92,11 @@ All three inputs end up as a handful of uniforms on one shader. The CPU's job ea
 
 **Quality reductions are invisible.** The index sets where a particle sits along its shape, so trimming the draw range under load used to cut the outer edge off the disk. The index buffer is shuffled once with a seeded Fisher-Yates, which decorrelates buffer order from position: drawing fewer particles now thins the field evenly.
 
-**Gesture recognition fuses two independent signals.** The neural classifier is accurate on canonical poses but knows only a fixed label set. The geometric classifier (joint angles, finger straightness, palm-normal quality) is orientation-invariant and degrades gracefully. They are blended with a weight that tracks how reliably the palm normal can be estimated, then pass through a state machine with separate activate, switch, hold and release thresholds. A one-frame spike cannot trigger a gesture, and a flickering challenger cannot block a release.
+**The shape of the hand decides, because that is what the photographs said.** Gestures used to be a weighted vote in which MediaPipe's trained classifier had the majority. It is sure of textbook poses and answers "None" for most others people make: a palm with the fingers together, or the back of the hand. Measured on photographs of real hands, the vote recognised 34 % of open palms shown from the back and 22 % of such V signs. Now the straightness of each finger decides, with limits set from one set of photographs and checked on another, and the trained classifier can only add a gesture the shape already half supports. [VALIDATION.md](./VALIDATION.md#hand-gestures-on-photographs) has the numbers, including what got slightly worse.
 
-**Low frame rates were a real failure mode, found by tests.** On the weakest devices inference drops to 8 Hz, so one sample spans 125 ms, longer than the 85 ms confirmation window. A single misclassified frame after a pause could therefore confirm a gesture on its own. Each sample's contribution is now capped, so confirmation always needs two agreeing samples, and a test pins the behaviour at 8 Hz.
+**A gesture takes hold where it is.** Showing a palm used to jump the zoom to whatever the distance of the hand meant, and showing a V set the turbulence to wherever the hand happened to be. Both now start from the current value and change it only as the hand moves. Losing the hand for a quarter of a second, which is what motion blur does, changes nothing. The other hand, resting in view, is painted over before the frame is read, because the model reports one hand and picked the wrong one in 27 % of the photographs that showed two.
+
+**Low reading rates were a real failure mode, found by tests.** At 8 readings a second one sample spans 125 ms, longer than the 85 ms confirmation window. A single misread frame after a pause could therefore confirm a gesture on its own. Each sample's contribution is now capped, so confirmation always needs two agreeing samples, and a test pins the behaviour at 8 a second.
 
 **Audio uses an adaptive noise floor.** Band boundaries (80 / 250 / 2000 / 8000 Hz) are mapped to FFT bins once per stream. Beat detection compares bass energy to a slow running average of itself, so it works on a quiet podcast and a loud track without a sensitivity slider.
 
@@ -114,15 +115,15 @@ The in-app **Build** panel (`B`) and **Stats** readout (`P`, which shows GPU tim
 | Layer | What runs | Where |
 | :--- | :--- | :--- |
 | **Static audit** | 13 checks, including: JS syntax, module graph (imports resolve to real exports), every `getElementById` target exists, the vendored Three.js files match their import-map hashes and the npm release, strict-CSP hash of the import map, topology bindings, every spec file runs in CI, and every deployed reference exists and is not excluded from the deploy | `npm run test:static` |
-| **Unit** | 183 tests on the pure logic modules (gesture classifier, fusion and state machine, audio DSP, device tiering, quality governor, morph timing, interface stage, palettes, Lorenz integration, share links, maths), with coverage thresholds enforced: 99.8 % lines, 95.8 % branches, 100 % functions | `npm run test:unit` |
-| **Browser** | 130 Playwright tests on headless Chromium with SwiftShader: real camera pipeline with a fake device, shader compilation, checks that each shape at the largest tier is neither washed out nor grey, that the black hole has a dark shadow, a lensed arc and a brighter approaching side, modal focus traps, keyboard map, layout from phone to desktop, stalled and failed downloads, first-run flow, tab-hide teardown, and the full app under the production CSP | `npm run test:e2e` |
+| **Unit** | 233 tests on the pure logic modules (hand classifier, state machine and controls, audio DSP, device tiering, quality governor, morph timing, interface stage, palettes, Lorenz integration, share links, maths), with coverage thresholds enforced: 100 % lines, 96.6 % branches, 100 % functions | `npm run test:unit` |
+| **Browser** | 135 Playwright tests on headless Chromium with SwiftShader: real camera pipeline with a fake device, playing by hand frame by frame, shader compilation, checks that each shape at the largest tier is neither washed out nor grey, that the black hole has a dark shadow, a lensed arc and a brighter approaching side, modal focus traps, keyboard map, layout from phone to desktop, stalled and failed downloads, first-run flow, tab-hide teardown, and the full app under the production CSP | `npm run test:e2e` |
 
 CI runs the audit and unit tests first, then the browser suites in parallel. Writing the unit layer found real bugs, each now pinned by a regression test:
 
 - **The 110,000-particle tier was unreachable in every Chromium browser.** Chrome caps `navigator.deviceMemory` at 8, and the tier check required more than 8.
 - **Every Firefox and Safari visitor was classed as low-end.** Those browsers hide `deviceMemory`, and the missing value defaulted to 4 GB.
 - **Every Linux desktop with an Intel or AMD GPU got the lowest tier.** The software-renderer pattern matched "Mesa", the standard Linux driver stack.
-- **At 8 Hz inference, a single misread frame could trigger a gesture.** The fix is described in the engineering notes above.
+- **At 8 readings a second, a single misread frame could trigger a gesture.** The fix is described in the engineering notes above.
 - **Shared links without a topology reset the scene to the first shape.** `Number(null)` is 0, which passed the range check.
 
 [VALIDATION.md](./VALIDATION.md) has the details.
@@ -169,8 +170,14 @@ src/
   core/shape-morph.js      which two shapes are on screen and how far between them
   core/stage.js            when the panels wait, show and step back
   core/gaussian.js         blur weights, two texels per read
-  gesture/classifier.js    landmark geometry scoring + neural/geometry fusion
+  gesture/engine.js        runs MediaPipe in a worker, or on the page where that fails
+  gesture/worker.js        the worker itself
+  gesture/recognizer.js    opens and calls the recognizer; shared by both
+  gesture/delegate-trial.js times the CPU and the GPU on this device and keeps the faster
+  gesture/classifier.js    which fingers are straight, and which gesture that makes
+  gesture/attention.js     skips a resting hand so the raised one is found
   gesture/state-machine.js EMA + hysteresis gesture debouncer
+  gesture/controls.js      hand to screen, smoothing, and holding a value until the hand moves
   audio/dsp.js             FFT band mapping, band levels, onset detection
   state/share-link.js      URL-hash scene serialisation and validation
   render/palettes.js       five-stop colour ramps and the sRGB to linear conversion

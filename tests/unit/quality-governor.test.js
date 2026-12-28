@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createQualityGovernor, estimateRefreshHz, REFRESH_SAMPLES } from '../../src/core/quality-governor.js';
 
 // The settings main.js uses for a desktop tier.
-const DESKTOP = { scale: 1, minScale: 0.58, targetFps: 58, tolerance: 8, windowMs: 2500, downCooldownMs: 3200, upCooldownMs: 5200 };
+const DESKTOP = { scale: 1, minScale: 0.58, targetFps: 58, tolerance: 8, windowMs: 2500, downCooldownMs: 3200, upCooldownMs: 2400 };
 
 /**
  * Drives a governor against a simulated device.
@@ -130,6 +130,32 @@ describe('createQualityGovernor', () => {
             run(g, healthy, 180, now);
             assert.equal(g.scale, 1, `${hz} Hz: quality never came back`);
         }
+    });
+
+    // What one phone reported: 60 FPS throughout, on a picture 413 pixels wide for a
+    // screen of 720.
+    test('REGRESSION: a phone with power to spare gets a sharper picture than its tier planned', () => {
+        const phone = { scale: 0.9, minScale: 0.58, maxScale: 1.52, targetFps: 50, tolerance: 7, windowMs: 2500, downCooldownMs: 3200, upCooldownMs: 2400 };
+        const strong = createQualityGovernor(phone);
+        run(strong, vsynced(60, 5), 45);
+        assert.equal(strong.scale, 1.52);
+
+        // One that runs out on the way stays at 60 FPS. "Good enough" for the tier is 43,
+        // and settling there would trade smoothness for sharpness.
+        const weaker = createQualityGovernor(phone);
+        const cost = vsynced(60, 11);
+        run(weaker, cost, 300);
+        assert.ok(weaker.scale > 1 && 1000 / cost(weaker.scale) > 59, `scale ${weaker.scale}`);
+    });
+
+    test('extra sharpness is the first thing a phone gives up when it warms up', () => {
+        const phone = { scale: 1, minScale: 0.58, maxScale: 1.52, targetFps: 50, tolerance: 7, windowMs: 2500, downCooldownMs: 3200, upCooldownMs: 2400 };
+        const g = createQualityGovernor(phone);
+        const { now } = run(g, vsynced(60, 5), 60);
+        assert.equal(g.scale, 1.52);
+        // 48 FPS: fine for the tier's plan, but not a rate to hold for the sake of detail.
+        run(g, (scale) => (scale > 1.1 ? 1000 / 48 : 1000 / 60), 30, now);
+        assert.ok(g.scale <= 1.1 && g.scale >= 1, `scale ${g.scale}`);
     });
 
     test('never leaves its range', () => {

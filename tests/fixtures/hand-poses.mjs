@@ -2,8 +2,14 @@
  * Synthetic MediaPipe hand landmark generator.
  *
  * Produces the 21-point hand topology in *world* landmark space (metres, wrist at
- * the origin, y-up) plus a matching normalized/image-space projection, so the
- * gesture classifier can be exercised deterministically without a camera.
+ * the origin) plus a matching normalized/image-space projection, so the gesture
+ * classifier can be exercised deterministically without a camera.
+ *
+ * As in MediaPipe's own output, y grows downwards and z away from the camera in both.
+ * (An earlier version had world y growing upwards. The classifier shared the mistake, so
+ * its tests passed while a raised finger lost points for being raised.) The hand is
+ * modelled with y up and z towards the camera, which is easier to read, and turned over
+ * at the end.
  *
  * Landmark indices follow the MediaPipe hand model:
  *   0 wrist
@@ -46,24 +52,24 @@ function buildFinger(out, spec, curl, spread) {
   }
 }
 
-function buildThumb(out, curl, abduction) {
-  // Thumb splays away from the index side (negative x) when open.
-  const a = abduction;
-  out[1] = { x: -0.028, y: 0.022, z: 0.006 };
-  const dirs = [
-    { len: 0.034, ax: -0.80 * a - 0.10, ay: 0.55, az: 0.10 + curl * 0.55 },
-    { len: 0.031, ax: -0.72 * a - 0.14, ay: 0.48 - curl * 0.30, az: 0.16 + curl * 0.72 },
-    { len: 0.024, ax: -0.62 * a - 0.18, ay: 0.40 - curl * 0.42, az: 0.20 + curl * 0.86 }
-  ];
-  let { x, y, z } = out[1];
-  for (let i = 0; i < dirs.length; i++) {
-    const d = dirs[i];
-    const n = Math.hypot(d.ax, d.ay, d.az) || 1;
-    x += (d.ax / n) * d.len;
-    y += (d.ay / n) * d.len;
-    z += (d.az / n) * d.len;
+// Bone directions of a thumb held out to the side, and of one folded across the palm
+// with its tip at the ring finger, which is where it goes in a fist, a point and a V.
+const THUMB = {
+  bones: [0.034, 0.031, 0.024],
+  out:    [[-0.90, 0.55, 0.10], [-0.86, 0.48, 0.16], [-0.80, 0.40, 0.20]],
+  folded: [[ 0.35, 0.75, 0.50], [ 0.75, 0.45, 0.35], [ 0.80, 0.25, 0.10]]
+};
+
+function buildThumb(out, curl) {
+  let { x, y, z } = out[1] = { x: -0.028, y: 0.022, z: 0.006 };
+  THUMB.bones.forEach((len, i) => {
+    const [dx, dy, dz] = THUMB.out[i].map((v, axis) => v + (THUMB.folded[i][axis] - v) * curl);
+    const n = Math.hypot(dx, dy, dz) || 1;
+    x += (dx / n) * len;
+    y += (dy / n) * len;
+    z += (dz / n) * len;
     out[2 + i] = { x, y, z };
-  }
+  });
 }
 
 /**
@@ -89,7 +95,7 @@ export function makeHand(o) {
 
   const world = new Array(21);
   world[0] = { x: 0, y: 0, z: 0 };
-  buildThumb(world, thumb, 1 - thumb);
+  buildThumb(world, thumb);
 
   const fans = { index: -1.15, middle: -0.35, ring: 0.35, pinky: 1.15 };
   for (const name of ['index', 'middle', 'ring', 'pinky']) {
@@ -109,12 +115,13 @@ export function makeHand(o) {
     world[i] = { x: fx, y: fy, z: rz };
   }
 
-  // Normalized/image-space projection. Image y grows downward, hence the sign flip.
-  // 0.55 maps a ~0.19m hand span onto a plausible fraction of the frame.
+  for (const p of world) { p.y = -p.y; p.z = -p.z; }
+
+  // 2.2 maps a ~0.19 m hand span onto a plausible fraction of the frame.
   const normalized = world.map(p => ({
     x: centerX + p.x * 2.2,
-    y: centerY - p.y * 2.2,
-    z: p.z
+    y: centerY + p.y * 2.2,
+    z: p.z * 2.2
   }));
 
   return { world, normalized };
@@ -126,6 +133,6 @@ export const POSES = {
   point:     () => makeHand({ thumb: 0.75, index: 0, middle: 1, ring: 1, pinky: 1 }),
   victory:   () => makeHand({ thumb: 0.8, index: 0, middle: 0, ring: 1, pinky: 1, spread: 1.0 }),
   fist:      () => makeHand({ thumb: 1, index: 1, middle: 1, ring: 1, pinky: 1 }),
-  // Two fingers up but held together: must NOT read as a confident Victory.
+  // Two fingers up but held together. People do this for a V too.
   twoTogether: () => makeHand({ thumb: 0.8, index: 0, middle: 0, ring: 1, pinky: 1, spread: 0.0 })
 };

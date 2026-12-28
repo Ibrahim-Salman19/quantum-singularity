@@ -12,8 +12,8 @@
  *
  * Raising quality is a trial for a similar reason. On a vsynced display a frame that
  * takes 5 ms and one that takes 16 ms both show 60 FPS, so spare capacity cannot be
- * measured, only tested. A raise that costs the frame rate is undone after one
- * window, and the next attempt waits longer each time.
+ * measured, only tested. Raises grow while they keep succeeding. One that costs the
+ * frame rate is undone after one window, and the next attempt waits longer each time.
  *
  * Pure: time is passed in and nothing is rendered here, so devices are simulated
  * in `tests/unit/quality-governor.test.js`.
@@ -33,6 +33,9 @@ export const WORTHWHILE_GAIN = 1.15;
 /** Wait after a failed raise; doubles per consecutive failure, up to the maximum. */
 export const RAISE_BACKOFF_MS = 60000;
 const MAX_RAISE_BACKOFF_MS = 960000;
+
+const FIRST_RAISE = 0.035;
+const LARGEST_RAISE = 0.14;
 
 /**
  * Estimate the refresh rate from frame intervals in milliseconds.
@@ -58,16 +61,17 @@ export function estimateRefreshHz(intervals) {
 
 /**
  * @param {object} o
- * @param {number} o.scale        starting quality, in [minScale, 1]
+ * @param {number} o.scale        starting quality, in [minScale, maxScale]
  * @param {number} o.minScale     quality floor
+ * @param {number} [o.maxScale]   quality ceiling; 1 is what the tier was planned for
  * @param {number} o.targetFps    frame rate the tier aims for
  * @param {number} o.tolerance    FPS below target that is still acceptable
  * @param {number} o.windowMs     how long to average before each decision
  * @param {number} o.downCooldownMs pause after lowering quality
  * @param {number} o.upCooldownMs   pause after raising quality
  */
-export function createQualityGovernor({ scale, minScale, targetFps, tolerance, windowMs, downCooldownMs, upCooldownMs }) {
-    let current = clamp(scale, minScale, 1);
+export function createQualityGovernor({ scale, minScale, maxScale = 1, targetFps, tolerance, windowMs, downCooldownMs, upCooldownMs }) {
+    let current = clamp(scale, minScale, maxScale);
     let frames = 0;
     let windowStart = null;
     let cooldownUntil = -Infinity;
@@ -77,6 +81,7 @@ export function createQualityGovernor({ scale, minScale, targetFps, tolerance, w
     let cappedFps = Infinity;
     // Quality to go back to if the raise being tried turns out to cost frames.
     let raisedFrom = null;
+    let raiseStep = FIRST_RAISE;
     let raiseBackoffMs = RAISE_BACKOFF_MS;
     let raiseBlockedUntil = -Infinity;
     const intervals = [];
@@ -91,11 +96,17 @@ export function createQualityGovernor({ scale, minScale, targetFps, tolerance, w
     }
 
     function moveTo(next, now, cooldownMs) {
-        const value = clamp(next, minScale, 1);
+        const value = clamp(next, minScale, maxScale);
         if (value === current) return null;
         current = value;
         cooldownUntil = now + cooldownMs;
         return current;
+    }
+
+    function holdRaises(now) {
+        raiseStep = FIRST_RAISE;
+        raiseBlockedUntil = now + raiseBackoffMs;
+        raiseBackoffMs = Math.min(raiseBackoffMs * 2, MAX_RAISE_BACKOFF_MS);
     }
 
     function resetWindow(now) {
@@ -127,11 +138,12 @@ export function createQualityGovernor({ scale, minScale, targetFps, tolerance, w
         if (raisedFrom !== null) {
             const previous = raisedFrom;
             raisedFrom = null;
-            if (fps < limits().low) {
-                raiseBlockedUntil = now + raiseBackoffMs;
-                raiseBackoffMs = Math.min(raiseBackoffMs * 2, MAX_RAISE_BACKOFF_MS);
+            // It was made at full frame rate, so anything less is its doing.
+            if (fps < limits().high) {
+                holdRaises(now);
                 return moveTo(previous, now, downCooldownMs);
             }
+            raiseStep = Math.min(raiseStep * 2, LARGEST_RAISE);
             raiseBackoffMs = RAISE_BACKOFF_MS;
         }
         if (now < cooldownUntil) return null;
@@ -140,6 +152,13 @@ export function createQualityGovernor({ scale, minScale, targetFps, tolerance, w
         if (fps > cappedFps * 1.15) cappedFps = Infinity;
 
         const { low, high } = limits();
+        // Quality above the plan is a bonus, kept only at full frame rate: a phone that
+        // slows down as it warms up loses that first.
+        if (current > 1 && fps < high) {
+            holdRaises(now);
+            descent ??= { scale: current, fps };
+            return moveTo(Math.max(1, current - LARGEST_RAISE), now, downCooldownMs);
+        }
         if (fps < low) {
             if (current > minScale) {
                 descent ??= { scale: current, fps };
@@ -155,9 +174,9 @@ export function createQualityGovernor({ scale, minScale, targetFps, tolerance, w
         }
         // Holding the frame rate: the last run of reductions did its job.
         descent = null;
-        if (fps <= high || current >= 1 || now < raiseBlockedUntil) return null;
+        if (fps <= high || current >= maxScale || now < raiseBlockedUntil) return null;
         raisedFrom = current;
-        return moveTo(current + 0.035, now, upCooldownMs);
+        return moveTo(current + raiseStep, now, upCooldownMs);
     }
 
     /**

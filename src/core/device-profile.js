@@ -74,18 +74,23 @@ export function pickTier({ gpuClass, deviceMemory, cores, saveData = false, isMo
 }
 
 // Per-tier budgets. Mobile has no separate "high": phone thermals cap out at medium.
+// dprCap is the resolution a tier is expected to manage and sharpDprCap how far it may go
+// while the frame rate holds (see quality-governor.js): a tier is a guess from the GPU's
+// name, and many phones have more to give.
+// inferenceCap is camera readings per second. They happen in a worker, which takes the
+// next frame when it is done with the last, so a slow device limits itself.
 const BUDGETS = Object.freeze({
     desktop: {
-        minimal: { particles: 28000,  stars: 700,  dprCap: 1.0,  inferenceCap: 12 },
-        low:     { particles: 48000,  stars: 1600, dprCap: 1.25, inferenceCap: 18 },
-        medium:  { particles: 82000,  stars: 2800, dprCap: 1.75, inferenceCap: 26 },
-        high:    { particles: 110000, stars: 3800, dprCap: 2.0,  inferenceCap: 26 }
+        minimal: { particles: 28000,  stars: 700,  dprCap: 1.0,  sharpDprCap: 1.25, inferenceCap: 24 },
+        low:     { particles: 48000,  stars: 1600, dprCap: 1.25, sharpDprCap: 1.6,  inferenceCap: 30 },
+        medium:  { particles: 82000,  stars: 2800, dprCap: 1.75, sharpDprCap: 2.0,  inferenceCap: 30 },
+        high:    { particles: 110000, stars: 3800, dprCap: 2.0,  sharpDprCap: 2.0,  inferenceCap: 30 }
     },
     mobile: {
-        minimal: { particles: 18000,  stars: 400,  dprCap: 1.0,  inferenceCap: 12 },
-        low:     { particles: 30000,  stars: 1000, dprCap: 1.15, inferenceCap: 20 },
-        medium:  { particles: 52000,  stars: 2000, dprCap: 1.6,  inferenceCap: 20 },
-        high:    { particles: 52000,  stars: 2000, dprCap: 1.6,  inferenceCap: 20 }
+        minimal: { particles: 18000,  stars: 400,  dprCap: 1.0,  sharpDprCap: 1.25, inferenceCap: 24 },
+        low:     { particles: 30000,  stars: 1000, dprCap: 1.15, sharpDprCap: 1.75, inferenceCap: 30 },
+        medium:  { particles: 52000,  stars: 2000, dprCap: 1.6,  sharpDprCap: 2.0,  inferenceCap: 30 },
+        high:    { particles: 52000,  stars: 2000, dprCap: 1.6,  sharpDprCap: 2.0,  inferenceCap: 30 }
     }
 });
 
@@ -161,20 +166,23 @@ export function computeQualityProfile({ rendererName = '', deviceMemory, cores, 
         particleCount: budget.particles,
         starCount: budget.stars,
         dprCap: budget.dprCap,
+        sharpDprCap: budget.sharpDprCap,
         targetFps: isMobile || ultraLowTier ? 50 : 58,
         inferenceFpsCap: budget.inferenceCap,
-        // What camera teardown restores to, so repeated enable/disable cycles cannot
-        // permanently ratchet the inference rate down.
-        baselineInferenceFps: lite || ultraLowTier ? 12 : Math.min(budget.inferenceCap, isMobile ? 18 : 24),
         initialRenderScale: lite ? 0.75 : ultraLowTier ? 0.80 : lowTier ? 0.90 : 1.0,
         initialBloom: ultraLowTier ? 0.28 : lowTier ? 0.38 : 0.45,
         // Fraction of the allocated particles/stars drawn at start-up.
         initialParticleFraction: lite ? 0.72 : 1.0,
         initialStarFraction: lite ? 0.65 : 1.0,
-        // MediaPipe delegates to try, in order. On a CPU rasteriser the "GPU"
-        // delegate is emulated as well: under SwiftShader its first inference took
-        // 24 s and each later one about twice as long as the CPU delegate's, so it
-        // is not offered there. It follows the hardware, not a forced ?quality tier.
-        visionDelegates: Object.freeze(gpuClass === 'software' ? ['CPU'] : ['GPU', 'CPU'])
+        // MediaPipe delegates to try, in order; the engine changes over if the first is
+        // slow. A phone's or laptop's GPU is busy with the field, so the hand goes to the
+        // CPU there. On a CPU rasteriser the "GPU" delegate is emulated as well: under
+        // SwiftShader its first inference took 24 s, so it is not offered. This follows
+        // the hardware, not a forced ?quality tier.
+        visionDelegates: Object.freeze(
+            gpuClass === 'software' ? ['CPU']
+                : gpuClass === 'integrated' || isMobile ? ['CPU', 'GPU']
+                    : ['GPU', 'CPU']
+        )
     });
 }

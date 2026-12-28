@@ -1,6 +1,6 @@
 # Quantum Singularity: Validation Report
 
-**Version** 6.0.0 plus the unreleased changes in [CHANGELOG.md](./CHANGELOG.md) · **Date** 2026-12-27
+**Version** 6.0.0 plus the unreleased changes in [CHANGELOG.md](./CHANGELOG.md) · **Date** 2026-12-28
 
 **Environment**
 - Node 22
@@ -12,8 +12,8 @@ Every number in this report was produced by the commands shown. Performance figu
 | Layer | Command | Result |
 | :--- | :--- | :--- |
 | Static audit | `npm run test:static` | 13 / 13 checks pass |
-| Unit | `npm run test:unit` | 183 / 183 pass; 99.90 % lines, 95.79 % branches, 100 % functions |
-| Browser | `npm run test:e2e` | 130 / 130 pass |
+| Unit | `npm run test:unit` | 233 / 233 pass; 100 % lines, 96.56 % branches, 100 % functions |
+| Browser | `npm run test:e2e` | 135 / 135 pass |
 
 CI (`.github/workflows/ci.yml`) runs the audit and the unit layer in parallel. Both gate two browser jobs: `test:fast` (logic, DOM, layout, loading, onboarding) and `test:gpu` (WebGL, controls, camera, audio, CSP, exposure). Together the jobs cover all 20 spec files, and the audit fails if a new one is left out.
 
@@ -48,46 +48,50 @@ CI (`.github/workflows/ci.yml`) runs the audit and the unit layer in parallel. B
 | Module | Lines | Branches | Functions |
 | :--- | ---: | ---: | ---: |
 | `audio/dsp.js` | 100.00 | 90.00 | 100.00 |
-| `core/device-profile.js` | 100.00 | 98.85 | 100.00 |
+| `core/device-profile.js` | 100.00 | 98.82 | 100.00 |
 | `core/math.js` | 100.00 | 96.30 | 100.00 |
-| `core/quality-governor.js` | 100.00 | 98.04 | 100.00 |
+| `core/quality-governor.js` | 100.00 | 98.18 | 100.00 |
 | `core/shape-morph.js` | 100.00 | 95.65 | 100.00 |
 | `core/stage.js` | 100.00 | 100.00 | 100.00 |
 | `core/gaussian.js` | 100.00 | 100.00 | 100.00 |
-| `gesture/classifier.js` | 99.26 | 88.61 | 100.00 |
+| `gesture/attention.js` | 100.00 | 100.00 | 100.00 |
+| `gesture/classifier.js` | 100.00 | 90.67 | 100.00 |
+| `gesture/controls.js` | 100.00 | 100.00 | 100.00 |
+| `gesture/delegate-trial.js` | 100.00 | 100.00 | 100.00 |
+| `gesture/recognizer.js` | 100.00 | 94.29 | 100.00 |
 | `gesture/state-machine.js` | 100.00 | 95.00 | 100.00 |
 | `render/lorenz.js` | 100.00 | 100.00 | 100.00 |
 | `render/palettes.js` | 100.00 | 100.00 | 100.00 |
 | `state/share-link.js` | 100.00 | 100.00 | 100.00 |
-| **All logic modules** | **99.90** | **95.79** | **100.00** |
+| **All logic modules** | **100.00** | **96.56** | **100.00** |
 
-Unit coverage measures the DOM-free modules. `src/main.js` (renderer, UI and device lifecycles) and the GLSL are exercised by the browser layer instead.
+Unit coverage measures the DOM-free modules. `src/main.js` (renderer, UI and device lifecycles), `gesture/engine.js` and its worker, and the GLSL are exercised by the browser layer instead.
 
 ---
 
 ## 3. Browser tests
 
-130 Playwright tests across 20 files, on headless Chromium. The camera tests use Chromium's fake video device, and the WebGL tests use SwiftShader.
+135 Playwright tests across 20 files, on headless Chromium. The camera tests use Chromium's fake video device, and the WebGL tests use SwiftShader.
 
 | File | Tests | Covers |
 | :--- | ---: | :--- |
-| `gesture-recognition.spec.ts` | 26 | geometry classifier per pose, scale invariance, palm-normal quality, malformed input, temporal activation / spike / release / switch, frame-rate independence, fusion boosts and `None` veto, NDC mapping isotropy and mirroring |
+| `gesture-recognition.spec.ts` | 23 | shape classifier per pose, scale invariance, malformed input, temporal activation / spike / release / switch, frame-rate independence, what the trained classifier may add, hand-to-screen mapping |
 | `audio-reactivity.spec.ts` | 9 | idle UI, band-bin mapping, onset firing and cooldown, enable/disable round trip, stale-session race |
 | `engineering-panel.spec.ts` | 9 | focus trap, `inert` background, mutual exclusion with the guide, live stats, GPU / draw-call readout, multi-pass draw-call counting |
 | `controls.spec.ts` | 8 | zoom that stays where it was put, shortcuts after a slider was used, action buttons, pause and redraw, saved pictures, reduced motion |
 | `url-state.spec.ts` | 8 | share-link round trip, clamping, `C` to copy, a blocked clipboard, a link opened in a tab that already shows the site, malformed hashes |
-| `gesture-state.spec.ts` | 6 | status badges and camera-toggle state |
+| `gesture-state.spec.ts` | 9 | status badges and camera-toggle state; playing by hand, frame by frame: the ring is where the finger is, showing a palm or a V changes nothing until it moves, losing the hand for a moment changes nothing, one stray frame is not a gesture, a resting hand is not a command |
 | `onboarding.spec.ts` | 10 | the field opens before the panels; they step back when idle and return at the first move or key, never under reduced motion; the welcome card appears without taking focus, each choice or turning the view dismisses it for good, and returning visitors are not greeted |
 | `topologies.spec.ts` | 6 | six topologies, morph tweens, UI sync, keys `1`-`6` |
 | `audio-bands-4.spec.ts` | 5 | four-band split, clamping, zero-allocation output |
 | `dom.spec.ts` | 5 | header, HUD, presets, palettes, guide |
-| `layout.spec.ts` | 5 | controls reachable, no overlapping panels and no text under 10 px, from 375 px phones to 1600 px desktops, including tablets and window resizing |
+| `layout.spec.ts` | 9 | controls reachable, no overlapping panels and no text under 10 px, from 375 px phones to 1600 px desktops, including tablets and window resizing; the same with the camera on, on a phone, a phone on its side and a laptop; the guide's buttons in view without scrolling |
 | `boot.spec.ts` | 4 | boots with every other host unreachable, contacts only font hosts before the camera is enabled, reports stalled and failed downloads |
 | `visibility-suspend.spec.ts` | 4 | camera and microphone teardown on tab hide, including while they are still starting, and restore |
 | `accessibility.spec.ts` | 3 | keyboard shortcuts, ARIA state, guide overlay |
 | `webgl.spec.ts` | 3 | WebGL 2 context, FPS HUD, focus mode |
-| `camera-pipeline.spec.ts` | 3 | full camera enable: model download and validation, WASM init, "Hand tracking active", toggle round trip, start from the second CDN mirror when the first is down |
-| `hand-gesture.spec.ts` | 1 | a photo of a V sign on the fake camera is recognised as VICTORY |
+| `camera-pipeline.spec.ts` | 4 | full camera enable: model download and validation, WASM init, status and toggle round trip, start from the second CDN mirror when the first is down, start on the page when the worker cannot |
+| `hand-gesture.spec.ts` | 1 | a photo of a V sign on the fake camera is recognised as a V sign, by the worker, under the production headers |
 | `shader-compile.spec.ts` | 1 | every shader compiles and links under WebGL 2 |
 | `csp.spec.ts` | 1 | the app boots under the exact production headers with zero `securitypolicyviolation` events |
 | `exposure.spec.ts` | 13 | each of the six shapes at the 110K tier: under 2 % near-white pixels, over 40 % dark, over 2 % lit, coloured rather than grey; the black hole has a dark shadow, a lensed arc above it and a brighter approaching side; the pointer moves the field; the shape fits across a phone; the same picture when GLSL's undefined cases return NaN; glow without float buffers; equal glow width at 1x and 2x; the same picture with and without thinning |
@@ -108,6 +112,36 @@ The seven new tests are the onboarding and CSP specs.
 | Lensed arc above it | 0.417 | over three times the shadow |
 | Disk, side turning away | 0.369 | |
 | Disk, side turning toward the viewer | 0.750 | over 1.15 times the side turning away |
+
+### Hand gestures on photographs
+
+Synthetic hands agree with whoever drew them, so the classifier was also measured on photographs: the [HaGRID 30k sample](https://huggingface.co/datasets/cj-mills/hagrid-sample-30k-384p) (CC BY-SA 4.0), run through the same MediaPipe model the site loads. The limits in `classifier.js` were set on 2,880 photographs and checked on 2,880 others. The photographs are not in this repository, and this is not part of CI.
+
+| Held-out photographs | Before | Now |
+| :--- | ---: | ---: |
+| Point | 94 % | 95 % |
+| Open palm, fingers apart | 97 % | 99 % |
+| Open palm, fingers together | 76 % | 100 % |
+| Open palm, back of the hand | 34 % | 100 % |
+| V sign | 97 % | 99 % |
+| V sign, back of the hand | 22 % | 99 % |
+| **Right gesture, all 858 hands** | **70.0 %** | **98.7 %** |
+| Some gesture seen in another hand shape, 1,580 hands (lower is better) | 2.3 % | 4.5 % |
+
+What this does and does not say:
+- It counts hands MediaPipe found. It did not find 11 % of the gesturing hands, and nothing here changes that.
+- The last row got worse. Most of it is three raised fingers, read as a palm or a V. On the page such a frame must also repeat before anything happens.
+- 1,632 of the held-out photographs show people who are also in the tuning set, so it is a test on new photographs more than on new people.
+- Of 223 photographs with a second hand, the model reported the wrong one in 60. Covering the resting hand recovered 48 of the 62 cases tried.
+
+The whole page was then tried on 62 of the held-out photographs in which MediaPipe finds one hand, each shown to it as a camera picture for a few seconds (software rendering, no GPU):
+
+| | Before | Now |
+| :--- | ---: | ---: |
+| Gestures recognised | 39 of 50 | 47 of 50 |
+| Other hand shapes taken for one | 0 of 12 | 0 of 12 |
+| Median time from picture to response | 328 ms | 285 ms |
+| Field frame rate with the camera on | 32 FPS | 43 FPS |
 
 ### Other browser engines
 
@@ -142,6 +176,10 @@ Each is pinned by a test marked `REGRESSION` (unit) or by the browser test named
 | Sliders made the field jump | after a minute, a small change of speed threw every particle somewhere else | positions were computed from time × speed instead of accumulating |
 | Dead page when a CDN stalled | no controls worked and nothing said why | Three.js came from a CDN and the page had no timeout; it is now vendored, and `boot.spec.ts` covers stalled and failed downloads |
 | Tablets had no controls | on an iPad Pro or Galaxy Tab neither the control panel nor the button that opens it was shown | the script tested for a touch screen, the stylesheet for a narrow one |
+| Gestures missed or late | 30 % of the gestures in photographs were not recognised, most of them shown from the back or with the fingers together | the trained classifier had the majority vote and answers "None" for those; the shape classifier also took y to grow upwards, and the synthetic test hands shared the mistake |
+| Showing a hand changed the scene | raising a palm jumped the zoom and raising a V set the turbulence, before the hand had moved | position was mapped to value directly; both now take hold of the current value |
+| Hand tracking stole frames | the picture stopped for every camera reading | the recognizer ran on the page; it now runs in a worker |
+| Phones never got sharper | a 2x phone holding 60 FPS stayed at 1.15x at every quality step | the tier's cap was applied after the quality step instead of before it |
 | Quality stuck at the lowest step | under a 30 FPS cap the governor dropped to minimum resolution and stayed there | it assumed a low frame rate always means a slow GPU; pinned in `quality-governor.test.js` |
 | More than three flashes a second | beats could flash most of the screen up to 7 times a second, above the WCAG 2.3.1 limit | the onset cooldown was 140 ms |
 | CDN mirror never used | when jsdelivr failed on the MediaPipe runtime the camera did not start, although an unpkg fallback was in place | the fallback wrapped a call that only builds file names; the download happens later |
@@ -197,9 +235,10 @@ The suites use fake media devices and a software rasteriser. Checking on a real 
 
 **Camera**
 1. Click **Enable camera**. The permission prompt appears before any model download starts.
-2. Raise only the index finger. The attractor follows the fingertip smoothly in all four quadrants.
-3. Open your palm and move it toward and away from the camera. The zoom eases without jumps.
-4. Make a V-sign and move it left and right. The Chaos slider follows.
+2. Point. The ring follows the fingertip smoothly into all four corners, and the field winds up around it.
+3. Show an open palm. Nothing changes until it moves; then toward the camera flies in and away flies out.
+4. Make a V sign and slide it left and right. Chaos starts from its current value and follows.
+   Try each of these with the back of the hand as well, and with the other hand resting in view.
 5. Click **Disable camera**. The hardware camera light turns off and the status reads "Camera off".
 
 **Microphone**
