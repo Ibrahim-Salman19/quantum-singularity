@@ -6,7 +6,7 @@
 - **Gestures are recognised.** Of 960 hands in photographs the classifier was not tuned on, 90 % get the right gesture, up from 63 %. The back of the hand and a palm with the fingers together now work. A hand holding a phone or touching a face is no longer an open palm. [VALIDATION.md](./VALIDATION.md#hand-gestures-on-photographs) has the method and its limits.
 - **Showing a hand changes nothing until it moves.** A palm used to jump the zoom and a V used to set the turbulence to wherever the hand was.
 - **A ring on the picture** shows where the hand is and what it is doing ("Zoom 1.4x", "Turbulence 60%"). A strip names the three gestures, and the status line says what to change: raise the hand, center it, come closer, add light.
-- **The whole screen is within reach** without moving the hand to the edge of the camera's view, and the point follows the finger more closely.
+- **The whole screen is within reach** without moving the hand to the edge of the camera's view, and the ring keeps up with the finger: it is carried forward along the finger's movement between readings of the camera, and after a quick reach it comes to rest in 69 ms instead of 165.
 - **Hand tracking runs in a worker**, so the picture no longer stops for every camera reading. It falls back to the page where that fails, and times the CPU against the GPU to keep the faster one.
 - **The resting hand is ignored.** With both hands in view the tracker used to follow the wrong one in about a quarter of the photographs tried.
 - **A blurred frame does not drop the gesture**, and one stray frame does not start one.
@@ -68,7 +68,7 @@
 
 ### Added
 - **Pause, Copy link, Save image and Reset buttons** in the control panel. These were keyboard-only, so phones and tablets had no way to use them.
-- **Tests**: 99 more unit tests and 49 more browser tests covering the changes above, except the GPU timer, which needs real hardware. `exposure.spec.ts` now looks at all six shapes, at the parts of the black hole, at what the pointer does and at the fit on a phone.
+- **Tests**: 103 more unit tests and 49 more browser tests covering the changes above, except the GPU timer, which needs real hardware. `exposure.spec.ts` now looks at all six shapes, at the parts of the black hole, at what the pointer does and at the fit on a phone.
 - **Static audit**: 13 checks. It now recomputes the hashes of the vendored files, compares them with the npm release, checks that the script and stylesheet agree on the layout breakpoint, and checks that every spec file runs in CI.
 - **End-to-end hand test**: the fake camera shows a photo of a V sign, and the test requires a confirmed V sign. The camera test before it only checked the no-hand state.
 

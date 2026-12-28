@@ -35,7 +35,7 @@ It is a static site of native ES modules (`index.html` + `src/`) with an import 
 | `src/gesture/recognizer.js` | The MediaPipe calls the worker and the page share | yes |
 | `src/gesture/delegate-trial.js` | Whether the CPU or the GPU reads hands faster here | yes |
 | `src/gesture/attention.js` | Covers a resting hand so that the raised one is found | yes |
-| `src/gesture/controls.js` | Hand to screen, smoothing, holding a value until the hand moves | yes |
+| `src/gesture/controls.js` | Hand to screen, smoothing, keeping up with a moving finger, holding a value until the hand moves | yes |
 | `src/gesture/classifier.js` | Which fingers are straight, which gesture that makes, second opinion from MediaPipe | yes |
 | `src/gesture/state-machine.js` | EMA + hysteresis temporal debouncer | yes |
 | `src/audio/dsp.js` | FFT bin mapping, band levels, onset detection | yes |
@@ -137,7 +137,7 @@ At runtime a governor moves the pixel ratio and draw range toward the target fra
 ## 7. Security and privacy
 
 - **CSP**: `script-src 'self' 'sha256-…' 'wasm-unsafe-eval' blob:` plus the two CDN origins. There is no `'unsafe-inline'`; the only inline script, the import map, is allowed by its hash, which the static audit recomputes. A browser test boots the app under the exact production headers and fails on any CSP violation.
-- **SRI**: every library module (all 11 vendored Three.js files, both MediaPipe mirrors) carries a `sha384` integrity hash. The MediaPipe WASM files and the model are fetched by MediaPipe's own loader; the model is validated by file signature and size, then cached in CacheStorage with poison eviction.
+- **SRI**: every library module (all 9 vendored Three.js files, both MediaPipe mirrors) carries a `sha384` integrity hash. The MediaPipe WASM files and the model are fetched by MediaPipe's own loader; the model is validated by file signature and size, then cached in CacheStorage with poison eviction.
 - **Other headers**: HSTS, `nosniff`, `X-Frame-Options: DENY`, COOP same-origin, and a Permissions-Policy limiting camera and microphone to this origin.
 - **Privacy**: camera and microphone are requested only on click (the camera before the model downloads). Streams stop when the tab is hidden and resume only if they were on. The app itself sets no cookies and runs no analytics; the in-app privacy note discloses that the MediaPipe library may send non-image usage metrics.
 
@@ -146,7 +146,7 @@ At runtime a governor moves the pixel ratio and draw range toward the target fra
 ## 8. Testing
 
 - **Static audit** (`scripts/static_audit.js`, 13 checks): module entry points, JS syntax, the module graph (relative imports resolve to real exports), unique DOM IDs, `getElementById` targets, library integrity (vendored files against their hashes and the npm release), the compact-layout breakpoint, topology binding consistency, test wiring (every spec file runs in CI, documented counts agree), the deploy set (no referenced file excluded by `.vercelignore`), header presence, the strict-CSP hash, and PWA assets.
-- **Unit** (`node --test`, 236 tests): every pure module. Coverage thresholds are enforced in CI (currently 100 % lines, 96.6 % branches, 100 % functions).
+- **Unit** (`node --test`, 240 tests): every pure module. Coverage thresholds are enforced in CI (currently 100 % lines, 96.7 % branches, 100 % functions).
 - **Browser** (Playwright, 140 tests, headless Chromium with SwiftShader): gesture recognition on synthetic 21-landmark poses, the camera pipeline with a fake device, shader compilation, accessibility and focus traps, topology bindings, share links, zoom, pause and saved pictures, layout from phone to desktop, stalled and failed downloads, tab-hide teardown, first-run onboarding, the production CSP, and picture checks at the 110K-particle tier: no shape washes out or goes grey, the black hole has a dark shadow, a lensed arc and a brighter approaching side, the pointer moves the field, and the shapes fit on a phone.
 
 ```bash

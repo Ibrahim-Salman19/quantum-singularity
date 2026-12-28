@@ -1,6 +1,6 @@
 import { test, describe, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { REACH, createGrip, createHandFilter, handToScreen, palmCenter } from '../../src/gesture/controls.js';
+import { REACH, createGrip, createHandFilter, createPointer, handToScreen, palmCenter } from '../../src/gesture/controls.js';
 import { COVERED_MS, RESTING_MS, createAttention, handBounds } from '../../src/gesture/attention.js';
 import { SLOW_MS, createDelegateTrial } from '../../src/gesture/delegate-trial.js';
 import { firstWorking, openRecognizer, recognize, withTimeout } from '../../src/gesture/recognizer.js';
@@ -81,6 +81,51 @@ describe('smoothing of the pointing finger', () => {
         const settled = follow(() => 0.5).filter((s) => s.t > 0.5).map((s) => s.x);
         const wander = Math.max(...settled) - Math.min(...settled);
         assert.ok(wander < 0.0045, `wandered ${wander.toFixed(4)} of the frame`);
+    });
+});
+
+describe('the pointing finger between readings of the camera', () => {
+    const HZ = 14, TRIP = 0.065;
+    // A reach of 0.45 s that starts and stops smoothly, as an arm does.
+    const reach = (t) => { const u = Math.min(1, Math.max(0, (t - 1) / 0.45)); return 0.3 + 0.2 * u ** 3 * (10 - 15 * u + 6 * u * u); };
+    // What is on screen at 60 frames a second, with readings that come back late.
+    const watch = (path, { noise = 0, look = true } = {}) => {
+        const pointer = createPointer(), out = { x: 0, y: 0 }, seen = [];
+        let seed = 7, next = 0, taken = 0;
+        const shake = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return (seed / 2147483648 - 0.5) * noise; };
+        for (let frame = 0; frame < 150; frame++) {
+            const t = frame / 60;
+            while (next / HZ + TRIP <= t) { taken = next++ / HZ; pointer.read(path(taken) + shake(), 0.5 + shake(), taken); }
+            if (next) seen.push({ t, x: pointer.at(look ? t - taken : 0, out).x });
+        }
+        return seen;
+    };
+    const meanError = (seen) => { const s = seen.filter((p) => p.t > 1 && p.t < 1.6); return s.reduce((sum, p) => sum + Math.abs(p.x - reach(p.t)), 0) / s.length; };
+
+    test('REGRESSION: it keeps closer to a moving hand than the readings alone', () => {
+        const ahead = meanError(watch(reach)), behind = meanError(watch(reach, { look: false }));
+        assert.ok(ahead < behind * 0.75, `${ahead.toFixed(4)} against ${behind.toFixed(4)}`);
+    });
+
+    test('it does not run past a hand that stops', () => {
+        const furthest = Math.max(...watch(reach).map((p) => p.x));
+        assert.ok(furthest < 0.5 + 0.2 * 0.06, `went to ${furthest.toFixed(3)} of 0.5`);
+    });
+
+    test('trembling is not carried forward', () => {
+        const range = (seen) => { const x = seen.filter((p) => p.t > 0.8).map((p) => p.x); return Math.max(...x) - Math.min(...x); };
+        const still = () => 0.5;
+        assert.ok(range(watch(still, { noise: 0.004 })) <= range(watch(still, { noise: 0.004, look: false })) * 1.1);
+    });
+
+    test('a hand that comes back starts where it is, and missing readings change nothing', () => {
+        const pointer = createPointer(), out = { x: 9, y: 9 };
+        assert.deepEqual(pointer.at(0.1, out), { x: 9, y: 9 });
+        pointer.read(0.2, 0.2, 0);
+        pointer.read(0.3, 0.2, 0.05);
+        pointer.read(NaN, 0.2, 0.1);
+        pointer.read(0.8, 0.7, 2);
+        assert.deepEqual(pointer.at(0.1, out), { x: 0.8, y: 0.7 });
     });
 });
 

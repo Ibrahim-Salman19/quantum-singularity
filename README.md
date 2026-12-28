@@ -53,7 +53,7 @@ Camera and microphone are opt-in. Video and audio are analysed on your device an
 | **Zero CPU particle work** | The particle field has no position buffer. Every position is computed in the vertex shader from a shuffled index and a hash of its number, so the CPU uploads nothing per frame. |
 | **Frame-rate independent everywhere** | Smoothing, debouncing and easing run on elapsed seconds, not frame counts, and behave the same at 30 Hz and 144 Hz. This is pinned by tests at 30/60/120/144 Hz. |
 | **Adapts to the device** | GPU and device probing picks a tier at boot (software renderer, integrated or discrete GPU), then pixel ratio and particle count follow the measured frame time. Quality is only given up while that actually makes the display faster, and a device with power to spare gets a sharper picture than its tier planned. |
-| **Tested like a product** | 236 unit tests (100 % line coverage of the logic modules), 140 browser tests in headless Chromium, and a 13-check static audit, all gated in CI. |
+| **Tested like a product** | 240 unit tests (100 % line coverage of the logic modules), 140 browser tests in headless Chromium, and a 13-check static audit, all gated in CI. |
 | **Locked-down delivery** | Strict CSP with no `'unsafe-inline'` script, `sha384` hashes on every library module, HSTS and a same-origin camera/microphone policy. A browser test boots the app under the exact production headers. |
 | **No build step** | Native ES modules and an import map. Three.js is committed in `vendor/`, so the repository is the deployable site and runs without any CDN. |
 
@@ -115,7 +115,7 @@ The in-app **Build** panel (`B`) and **Stats** readout (`P`, which shows GPU tim
 | Layer | What runs | Where |
 | :--- | :--- | :--- |
 | **Static audit** | 13 checks, including: JS syntax, module graph (imports resolve to real exports), every `getElementById` target exists, the vendored Three.js files match their import-map hashes and the npm release, strict-CSP hash of the import map, topology bindings, every spec file runs in CI, and every deployed reference exists and is not excluded from the deploy | `npm run test:static` |
-| **Unit** | 236 tests on the pure logic modules (hand classifier, state machine and controls, audio DSP, device tiering, quality governor, morph timing, interface stage, palettes, Lorenz integration, share links, maths), with coverage thresholds enforced: 100 % lines, 96.6 % branches, 100 % functions | `npm run test:unit` |
+| **Unit** | 240 tests on the pure logic modules (hand classifier, state machine and controls, audio DSP, device tiering, quality governor, morph timing, interface stage, palettes, Lorenz integration, share links, maths), with coverage thresholds enforced: 100 % lines, 96.6 % branches, 100 % functions | `npm run test:unit` |
 | **Browser** | 140 Playwright tests on headless Chromium with SwiftShader: real camera pipeline with a fake device, playing by hand frame by frame, shader compilation, checks that each shape at the largest tier is neither washed out nor grey, that the black hole has a dark shadow, a lensed arc and a brighter approaching side, modal focus traps, keyboard map, layout from phone to desktop, stalled and failed downloads, first-run flow, tab-hide teardown, and the full app under the production CSP | `npm run test:e2e` |
 
 CI runs the audit and unit tests first, then the browser suites in parallel. Writing the unit layer found real bugs, each now pinned by a regression test:

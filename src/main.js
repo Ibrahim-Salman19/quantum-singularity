@@ -13,7 +13,7 @@ import { createStage } from './core/stage.js';
 import { createQualityGovernor } from './core/quality-governor.js';
 import { GESTURE_LABELS, geometryGestureScores, mediaPipeGestureScores, fuseGestureScores } from './gesture/classifier.js';
 import { createAttention, handBounds, RAISED } from './gesture/attention.js';
-import { createGrip, createHandFilter, handToScreen, palmCenter } from './gesture/controls.js';
+import { createGrip, createHandFilter, createPointer, handToScreen, palmCenter } from './gesture/controls.js';
 import { createGestureEngine } from './gesture/engine.js';
 import { createGestureStateMachine, GESTURE_THRESHOLDS } from './gesture/state-machine.js';
 import { computeAudioBandBins, computeAudioBands, detectAudioOnset } from './audio/dsp.js';
@@ -982,7 +982,6 @@ const tempDir       = new THREE.Vector3();
 // Reused every frame by the attractor cross-fade; allocating a Vector3 per frame
 // would hand the GC ~60 objects/second for no reason.
 const attractorTarget = new THREE.Vector3();
-const handNDC       = new THREE.Vector2();
 let handInfl = 0.0;
 let wantAutoRotate = !reducedMotionQuery.matches;
 let targetCameraRadius = restingRadius();
@@ -1091,8 +1090,8 @@ function drawHand(lm) {
     octx.restore();
 }
 
-const pointXFilter = createHandFilter('point');
-const pointYFilter = createHandFilter('point');
+const pointer = createPointer();
+let pictureTakenMs = 0;     // of the last reading, on the clock of performance.now()
 const sizeFilter = createHandFilter('size');
 const acrossFilter = createHandFilter('across');
 
@@ -1108,40 +1107,45 @@ const zoomGrip = createGrip({ min: Math.log(NEAREST), max: Math.log(FARTHEST), g
 const chaosGrip = createGrip({ min: 0, max: 2, gain: 4, deadZone: 0.025 });
 
 function resetGestureDynamics() {
-    pointXFilter.reset(); pointYFilter.reset(); sizeFilter.reset(); acrossFilter.reset();
+    sizeFilter.reset(); acrossFilter.reset();
     zoomGrip.release(); chaosGrip.release();
 }
 
 const palm = { x: 0, y: 0 };
-/** The cursor goes by the index fingertip in every gesture, so changing gesture never moves it. */
-function aimCursor(lm) {
-    if (lm[8]) handToScreen(1 - lm[8].x, lm[8].y, gestureFrameAspect, camera.aspect, hand.target);
+const fingertip = { x: 0.5, y: 0.5 };
+/** The hand is placed by its index fingertip in every gesture, so changing gesture never moves it. */
+function readHand(lm, ts) {
+    if (lm[8]) pointer.read(1 - lm[8].x, lm[8].y, ts * 0.001, gestureFrameAspect);
+    aimHand(performance.now());
+}
+/** Aim at where the fingertip is by now, not where it was in the last picture. */
+function aimHand(nowMs) {
+    pointer.at((nowMs - pictureTakenMs) / 1000, fingertip);
+    handToScreen(fingertip.x, fingertip.y, gestureFrameAspect, camera.aspect, hand.target);
+}
+/** Put the field's attractor under the cursor. */
+function aimField() {
+    raycaster.setFromCamera(hand.target, camera);
+    camera.getWorldDirection(tempDir).negate();
+    groundPlane.setFromNormalAndCoplanarPoint(tempDir, orbit.target);
+    if (!raycaster.ray.intersectPlane(groundPlane, handWorldPos)) {
+        handWorldPos.set(hand.target.x, hand.target.y, 0.5).unproject(camera);
+    }
 }
 
 function applyGesture(g, lm, ts, handScale, dt) {
     if (!lm || !lm.length) return;
     const t = ts * 0.001;
+    readHand(lm, ts);
     if (g === 'Pointing_Up') {
-        if (!lm[8]) return;
         wantAutoRotate = false;
         isZoomingActive = false;
-        // Mirror x to match the mirrored preview (#webcam / #oc use scaleX(-1)).
-        const filteredX = pointXFilter.filter(1.0 - lm[8].x, t);
-        const filteredY = pointYFilter.filter(lm[8].y, t);
-        handToScreen(filteredX, filteredY, gestureFrameAspect, camera.aspect, handNDC);
-        hand.target.copy(handNDC);
-        raycaster.setFromCamera(handNDC, camera);
-        camera.getWorldDirection(tempDir).negate();
-        groundPlane.setFromNormalAndCoplanarPoint(tempDir, orbit.target);
-        if (!raycaster.ray.intersectPlane(groundPlane, handWorldPos)) {
-            handWorldPos.set(handNDC.x, handNDC.y, 0.5).unproject(camera);
-        }
+        aimField();
         handInfl = approach(handInfl, 1.0, 0.34, dt);
         return;
     }
 
     handInfl = approach(handInfl, 0, 0.14, dt);
-    aimCursor(lm);
     if (g === 'Open_Palm') {
         wantAutoRotate = !reducedMotionQuery.matches;
         isZoomingActive = true;
@@ -1202,6 +1206,7 @@ function handleGestureResult(res, nowMs = performance.now()) {
     if (geom) {
         Object.assign(lastScores, fuseGestureScores(geom, mediaPipeGestureScores(res.gestures?.[0])));
         lastSeenMs = nowMs;
+        pictureTakenMs = res.takenMs ?? nowMs;
         searchingSinceMs = null;
     } else searchingSinceMs ??= nowMs;
     // Only for a gesture already confirmed: one stray frame must not confirm one.
@@ -1226,7 +1231,7 @@ function handleGestureResult(res, nowMs = performance.now()) {
             const hint = handHint(geom.raised, bounds, geom.handScale);
             setGestureName(bestScore > 0.42 ? `${GESTURE_LABELS[bestName]} ${Math.round(bestScore * 100)}%` : 'HAND DETECTED');
             setNeuralStatus(hint || 'Point, palm or V', hint ? 'var(--warning)' : 'var(--accent)');
-            aimCursor(lm);
+            readHand(lm, res.timestamp);
         } else {
             setGestureName('NO HAND');
             setNeuralStatus(nowMs - searchingSinceMs < UNFOUND_MS ? 'Show your hand' : 'Come closer or add light', 'var(--warning)');
@@ -1257,10 +1262,12 @@ function showHand(seen, gesture) {
 }
 
 let handLabelText = '';
-/** Once per drawn frame, so the cursor glides between readings of the camera. */
-function moveHandCursor(dt) {
+/** Once per drawn frame, so the hand moves between readings of the camera too. */
+function moveHandCursor(now, dt) {
     if (!hand.seen) return;
-    const ease = 1 - Math.exp(-dt / 0.045);
+    aimHand(now);
+    if (hand.gesture === 'Pointing_Up') aimField();
+    const ease = 1 - Math.exp(-dt / 0.03);
     hand.x += (hand.target.x - hand.x) * ease;
     hand.y += (hand.target.y - hand.y) * ease;
     const text = hand.gesture === 'Open_Palm' ? `Zoom ${(restingRadius() / targetCameraRadius).toFixed(1)}x`
@@ -1354,7 +1361,7 @@ async function submitGestureFrame(callbackNow, metadata) {
         if (engine !== gestureEngine) return;
         inferenceErrors = 0;
         if (engine.place === 'page' && result.ms > 48) adaptiveQualityHint('inference-slow');
-        handleGestureResult({ ...result, timestamp });
+        handleGestureResult({ ...result, timestamp, takenMs: callbackNow });
     } catch (error) {
         // Closed, or moved from CPU to GPU, while this frame was being read.
         if (engine !== gestureEngine || error?.name === 'AbortError') return;
@@ -2250,7 +2257,7 @@ function animate(now = performance.now()) {
         else shiftField(approach(shownShift.x, x, 0.14, dt), approach(shownShift.y, y, 0.14, dt));
     }
 
-    moveHandCursor(dt);
+    moveHandCursor(now, dt);
     orbit.update();
     settledRadius = camera.position.distanceTo(orbit.target);
     renderer.info.reset();

@@ -3,7 +3,7 @@
  *
  * @module gesture/controls
  */
-import { clamp, OneEuroFilter } from '../core/math.js';
+import { clamp, smooth01, OneEuroFilter } from '../core/math.js';
 
 /**
  * Steady while the hand is still, quick when it moves: `beta` raises the cutoff with
@@ -11,12 +11,64 @@ import { clamp, OneEuroFilter } from '../core/math.js';
  * finger by a seventh of a second. Speeds are in frame heights (or log size) per second.
  */
 const SMOOTHING = Object.freeze({
-    point:  [1.4, 5, 3],
+    point:  [1.2, 8, 3],
     size:   [1.0, 1.2, 3],
     across: [1.2, 3, 3]
 });
 /** @param {keyof SMOOTHING} kind */
 export const createHandFilter = (kind) => new OneEuroFilter(30, ...SMOOTHING[kind]);
+
+// By the time a picture has been read the finger is somewhere else, and the next one is a
+// while off. How far ahead to look, and from what speed: a hand held still trembles, and
+// that must not be carried anywhere. Values fitted to recordings of quick reaches with a
+// sudden stop, the case that shows when it is too much (VALIDATION.md).
+const LOOK_AHEAD = Object.freeze({ share: 0.5, max: 0.05, fromSpeed: 0.1, fullSpeed: 0.3 });
+const SPEED_CUTOFF_HZ = 4;
+const NEW_HAND_AFTER = 0.3;     // seconds without a reading
+
+/**
+ * The pointing finger: smoothed readings of the camera, carried forward between them.
+ * Coordinates are those of the mirrored camera frame, times are in seconds.
+ */
+export function createPointer() {
+    const alongX = createHandFilter('point'), alongY = createHandFilter('point');
+    let x = NaN, y = NaN, lastX = 0, lastY = 0, lastT = NaN, vx = 0, vy = 0, sure = 0;
+    return {
+        /**
+         * @param {number} t when the picture was taken, on any steady clock
+         * @param {number} frameAspect camera frame width / height
+         */
+        read(nx, ny, t, frameAspect = 1) {
+            if (!Number.isFinite(nx) || !Number.isFinite(ny)) return;
+            const h = t - lastT;
+            if (h > 0 && h < NEW_HAND_AFTER) {
+                const k = 1 - Math.exp(-2 * Math.PI * SPEED_CUTOFF_HZ * h);
+                vx += k * ((nx - lastX) / h - vx);
+                vy += k * ((ny - lastY) / h - vy);
+            } else {
+                vx = vy = 0;
+                alongX.reset();
+                alongY.reset();
+            }
+            sure = smooth01(LOOK_AHEAD.fromSpeed, LOOK_AHEAD.fullSpeed, Math.hypot(vx * frameAspect, vy));
+            x = alongX.filter(nx, t);
+            y = alongY.filter(ny, t);
+            lastX = nx; lastY = ny; lastT = t;
+        },
+        /**
+         * Where the finger is by now.
+         * @param {number} age seconds since the last picture was taken
+         * @param {{x:number, y:number}} out left alone until there is a reading
+         */
+        at(age, out) {
+            if (Number.isNaN(x)) return out;
+            const lead = sure * clamp(age * LOOK_AHEAD.share, 0, LOOK_AHEAD.max);
+            out.x = x + vx * lead;
+            out.y = y + vy * lead;
+            return out;
+        }
+    };
+}
 
 /**
  * The part of the camera frame that covers the whole screen. Reaching the edge of the

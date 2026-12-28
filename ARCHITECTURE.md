@@ -43,7 +43,7 @@ flowchart TB
 | `src/gesture/recognizer.js` | `openRecognizer`, `recognize`: the MediaPipe calls the worker and the page share | none |
 | `src/gesture/delegate-trial.js` | `createDelegateTrial`: whether to change from CPU to GPU or back | none |
 | `src/gesture/attention.js` | `createAttention`: which hand to cover so that the other one is found | none |
-| `src/gesture/controls.js` | `handToScreen`, `createHandFilter`, `createGrip`: what a recognised hand does | `core/math` |
+| `src/gesture/controls.js` | `handToScreen`, `createHandFilter`, `createPointer`, `createGrip`: what a recognised hand does | `core/math` |
 | `src/gesture/classifier.js` | `geometryGestureScores`, `mediaPipeGestureScores`, `fuseGestureScores` | `core/math` |
 | `src/gesture/state-machine.js` | `createGestureStateMachine`, `GESTURE_THRESHOLDS` | `core/math` |
 | `src/audio/dsp.js` | `computeAudioBandBins`, `computeAudioBands`, `detectAudioOnset` | `core/math` |
@@ -169,5 +169,5 @@ At runtime a governor (`core/quality-governor.js`) compares the measured frame r
 
 See [VALIDATION.md](./VALIDATION.md). There are three layers, all gated in CI:
 - a 13-check static audit
-- 236 Node unit tests with coverage thresholds
+- 240 Node unit tests with coverage thresholds
 - 140 Playwright browser tests on headless Chromium with SwiftShader

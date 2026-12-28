@@ -12,7 +12,7 @@ Every number in this report was produced by the commands shown. Performance figu
 | Layer | Command | Result |
 | :--- | :--- | :--- |
 | Static audit | `npm run test:static` | 13 / 13 checks pass |
-| Unit | `npm run test:unit` | 236 / 236 pass; 100 % lines, 96.59 % branches, 100 % functions |
+| Unit | `npm run test:unit` | 240 / 240 pass; 100 % lines, 96.67 % branches, 100 % functions |
 | Browser | `npm run test:e2e` | 140 / 140 pass |
 
 CI (`.github/workflows/ci.yml`) runs the audit and the unit layer in parallel. Both gate two browser jobs: `test:fast` (logic, DOM, layout, loading, onboarding) and `test:gpu` (WebGL, controls, camera, audio, CSP, exposure). Together the jobs cover all 20 spec files, and the audit fails if a new one is left out.
@@ -63,7 +63,7 @@ CI (`.github/workflows/ci.yml`) runs the audit and the unit layer in parallel. B
 | `render/lorenz.js` | 100.00 | 100.00 | 100.00 |
 | `render/palettes.js` | 100.00 | 100.00 | 100.00 |
 | `state/share-link.js` | 100.00 | 100.00 | 100.00 |
-| **All logic modules** | **100.00** | **96.59** | **100.00** |
+| **All logic modules** | **100.00** | **96.67** | **100.00** |
 
 Unit coverage measures the DOM-free modules. `src/main.js` (renderer, UI and device lifecycles), `gesture/engine.js` and its worker, and the GLSL are exercised by the browser layer instead.
 
@@ -143,6 +143,19 @@ The whole page was then tried on 62 of the held-out photographs in which MediaPi
 | Other hand shapes taken for one | 0 of 12 | 0 of 12 |
 | Median time from picture to response | 326 and 276 ms | 213 and 209 ms |
 | Field frame rate with the camera on | 36 FPS | 53 and 60 FPS |
+
+**Moving hands.** The same page was shown hands that move: held-out photographs drawn along a path at 30 pictures a second, blurred as by an exposure of 1/30 s. 12 palms and 12 V signs went along their path twice, for six seconds and again at double speed, and none of the 48 runs dropped the gesture. Of 12 pointing hands one was misread for much of the time, because the model drew a second raised finger.
+
+A pointing ring has to keep up with the finger. Camera and model take about 110 ms here, which nothing on the page can remove; smoothing and waiting for the next reading added as much again. `createPointer()` in `gesture/controls.js` now carries the point forward along its measured speed. Its values were fitted to recordings of 10 other hands. 12 hands, on a 360 x 702 screen, with about 13 readings a second:
+
+| | Smoothing only | Now |
+| :--- | ---: | ---: |
+| Time to come to rest after a 0.45 s reach, median (90th percentile) | 165 (209) ms | 69 (125) ms |
+| Distance from the finger during a reach, median | 69 px | 52 px |
+| Run past the target, median (90th percentile) | 0 (0) px | 0 (9) px |
+| Wander while the hand rests | 0.2 px | 0.2 px |
+
+A photograph moved by a program does not tremble or turn like a hand. This shows that the gesture survives movement and blur and what the delay is, not how it feels.
 
 ### Other browser engines
 
