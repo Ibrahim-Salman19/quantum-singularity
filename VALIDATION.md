@@ -13,7 +13,7 @@ Every number in this report was produced by the commands shown. Performance figu
 | :--- | :--- | :--- |
 | Static audit | `npm run test:static` | 13 / 13 checks pass |
 | Unit | `npm run test:unit` | 236 / 236 pass; 100 % lines, 96.59 % branches, 100 % functions |
-| Browser | `npm run test:e2e` | 139 / 139 pass |
+| Browser | `npm run test:e2e` | 140 / 140 pass |
 
 CI (`.github/workflows/ci.yml`) runs the audit and the unit layer in parallel. Both gate two browser jobs: `test:fast` (logic, DOM, layout, loading, onboarding) and `test:gpu` (WebGL, controls, camera, audio, CSP, exposure). Together the jobs cover all 20 spec files, and the audit fails if a new one is left out.
 
@@ -71,7 +71,7 @@ Unit coverage measures the DOM-free modules. `src/main.js` (renderer, UI and dev
 
 ## 3. Browser tests
 
-139 Playwright tests across 20 files, on headless Chromium. The camera tests use Chromium's fake video device, and the WebGL tests use SwiftShader.
+140 Playwright tests across 20 files, on headless Chromium. The camera tests use Chromium's fake video device, and the WebGL tests use SwiftShader.
 
 | File | Tests | Covers |
 | :--- | ---: | :--- |

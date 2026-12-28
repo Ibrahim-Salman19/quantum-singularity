@@ -170,4 +170,4 @@ At runtime a governor (`core/quality-governor.js`) compares the measured frame r
 See [VALIDATION.md](./VALIDATION.md). There are three layers, all gated in CI:
 - a 13-check static audit
 - 236 Node unit tests with coverage thresholds
-- 139 Playwright browser tests on headless Chromium with SwiftShader
+- 140 Playwright browser tests on headless Chromium with SwiftShader

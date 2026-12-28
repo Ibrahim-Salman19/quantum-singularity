@@ -44,6 +44,8 @@
 - **Adaptive quality** moved into `src/core/quality-governor.js`, with unit tests.
 
 ### Fixed
+- **A refused microphone looked like a dead button** while playing by hand on a phone, because the reason was hidden. It now shows, and the messages for camera and microphone say where to allow access.
+- **The guide fits a laptop screen**, and its privacy note is no longer missing on phones.
 - **Dead page when a download stalled**: the page looked ready, but no control worked and no message appeared. It now says so after 12 seconds, or at once if a file fails to load.
 - **Flashing limit**: beats could flash most of the screen up to 7 times a second. They are now limited to three in any second (WCAG 2.3.1), and there is no beat flash at all under `prefers-reduced-motion`.
 - **Camera left on in a hidden tab**: hiding the tab while the camera or microphone was still starting let it come up unseen. It is now stopped, and comes back with the tab.
@@ -66,7 +68,7 @@
 
 ### Added
 - **Pause, Copy link, Save image and Reset buttons** in the control panel. These were keyboard-only, so phones and tablets had no way to use them.
-- **Tests**: 99 more unit tests and 48 more browser tests covering the changes above, except the GPU timer, which needs real hardware. `exposure.spec.ts` now looks at all six shapes, at the parts of the black hole, at what the pointer does and at the fit on a phone.
+- **Tests**: 99 more unit tests and 49 more browser tests covering the changes above, except the GPU timer, which needs real hardware. `exposure.spec.ts` now looks at all six shapes, at the parts of the black hole, at what the pointer does and at the fit on a phone.
 - **Static audit**: 13 checks. It now recomputes the hashes of the vendored files, compares them with the npm release, checks that the script and stylesheet agree on the layout breakpoint, and checks that every spec file runs in CI.
 - **End-to-end hand test**: the fake camera shows a photo of a V sign, and the test requires a confirmed V sign. The camera test before it only checked the no-hand state.
 

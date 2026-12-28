@@ -159,12 +159,34 @@ for (const [name, viewport] of Object.entries({
   });
 }
 
+// REGRESSION: on a phone the reason was hidden while playing by hand, so the button seemed dead.
+test('a refused microphone says so and what to do, also while playing by hand on a phone', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 702 });
+  await page.addInitScript(() => {
+    navigator.mediaDevices.getUserMedia = () => Promise.reject(new DOMException('refused', 'NotAllowedError'));
+  });
+  await boot(page);
+  await page.evaluate(() => {
+    document.querySelector('#camera-toggle').setAttribute('aria-pressed', 'true');
+    (window as any).__qsGesture.feed({ landmarks: [], worldLandmarks: [], gestures: [], timestamp: 1 }, 1000);
+  });
+  await page.click('#audio-toggle');
+  await expect(page.locator('#astatus')).toContainText('site settings');
+  await expect(page.locator('#astatus')).toBeInViewport({ ratio: 1 });
+  expect(await overlaps(page)).toEqual([]);
+});
+
 test('the buttons that leave the guide are in view without scrolling, on nothing see-through', async ({ page }) => {
   for (const viewport of [{ width: 1280, height: 720 }, { width: 360, height: 702 }]) {
     await page.setViewportSize(viewport);
     await boot(page);
     await page.click('#hud-help-btn');
     await expect(page.locator('#modal-continue')).toBeInViewport({ ratio: 1 });
+    // On a laptop the whole guide fits, down to its last row.
+    if (viewport.width === 1280) {
+      await expect(page.locator('#guide-card .card-desc').last()).toBeInViewport({ ratio: 1 });
+      await expect(page.locator('#guide-card .shortcut-chip').last()).toBeInViewport({ ratio: 1 });
+    }
     await expect(page.locator('#guide-card .modal-footer')).toHaveCSS('background-color', /^rgb\(/);
   }
 });

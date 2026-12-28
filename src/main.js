@@ -1476,7 +1476,7 @@ async function enableNeuralLink() {
         const name = error?.name || '';
         let message = 'Camera or gesture engine unavailable. Mouse and touch ready.';
         if (!window.isSecureContext) message = 'Camera requires HTTPS or localhost.';
-        else if (name === 'NotAllowedError' || name === 'SecurityError') message = 'Camera permission denied. Mouse and touch ready.';
+        else if (name === 'NotAllowedError' || name === 'SecurityError') message = 'Camera is blocked. Allow it in the browser\'s site settings.';
         else if (name === 'NotFoundError') message = 'No camera was found. Mouse and touch ready.';
         else if (name === 'NotReadableError') message = 'Camera is busy in another app or tab.';
         else if (name === 'OverconstrainedError') message = 'Camera constraints are unsupported on this device.';
@@ -1697,7 +1697,7 @@ async function enableAudioReactivity() {
         const name = error?.name || '';
         let message = 'Microphone unavailable. Field responds to touch and vision only.';
         if (!window.isSecureContext) message = 'Microphone requires HTTPS or localhost.';
-        else if (name === 'NotAllowedError' || name === 'SecurityError') message = 'Microphone permission denied.';
+        else if (name === 'NotAllowedError' || name === 'SecurityError') message = 'Microphone is blocked. Allow it in the browser\'s site settings.';
         else if (name === 'NotFoundError') message = 'No microphone was found.';
         else if (name === 'NotReadableError') message = 'Microphone is busy in another app or tab.';
         setAudioStatus(message, 'var(--danger)');
