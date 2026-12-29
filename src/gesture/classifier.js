@@ -1,7 +1,7 @@
 /**
- * Gesture classification: a hand-written geometric classifier over MediaPipe's 21
- * hand landmarks, an adapter for MediaPipe's trained gesture classifier, and the
- * quality-weighted fusion of the two.
+ * Gesture classification: which fingers are straight, read from MediaPipe's 21 hand
+ * landmarks, which gesture that makes, and a second opinion from MediaPipe's own
+ * trained classifier.
  *
  * Everything here is pure maths over plain `{x, y, z}` objects -- no DOM, no
  * Three.js, no MediaPipe import -- so it runs unchanged in the browser and under
@@ -12,7 +12,7 @@
  *
  * @module gesture/classifier
  */
-import { clamp01, smooth01 } from '../core/math.js';
+import { clamp, clamp01, smooth01 } from '../core/math.js';
 
 /** The three gestures the experience responds to. */
 export const GESTURE_NAMES = Object.freeze(['Pointing_Up', 'Open_Palm', 'Victory']);
@@ -20,7 +20,7 @@ export const GESTURE_NAMES = Object.freeze(['Pointing_Up', 'Open_Palm', 'Victory
 export const GESTURE_LABELS = Object.freeze({
     Pointing_Up: 'POINT',
     Open_Palm: 'OPEN PALM',
-    Victory: 'VICTORY'
+    Victory: 'V SIGN'
 });
 
 const FINGER_JOINTS = Object.freeze({
@@ -30,186 +30,182 @@ const FINGER_JOINTS = Object.freeze({
     pinky:  [17, 18, 19, 20]
 });
 
-// Neutral score used when a joint is occluded/degenerate. 0.5 == "no evidence
+// Neutral score used when a joint is missing or degenerate. 0.5 == "no evidence
 // either way", which keeps an unreadable finger from dominating a gesture score.
-const EXT_UNKNOWN = 0.5;
+const UNKNOWN = 0.5;
+const DEG = 180 / Math.PI;
 
 function dist3(a, b) {
-    if (!a || !b) return 0;
     const dx = a.x - b.x, dy = a.y - b.y, dz = a.z - b.z;
     return Math.sqrt(dx * dx + dy * dy + dz * dz);
 }
 
-// Planar distance. Normalized landmark z is in a wrist-relative, loosely x-scaled
-// unit that is not comparable to x/y, so including it in an "apparent size" metric
-// only injects noise.
-function dist2(a, b) {
-    if (!a || !b) return 0;
-    const dx = a.x - b.x, dy = a.y - b.y;
-    return Math.sqrt(dx * dx + dy * dy);
+/** Angle in degrees between a->b and c->d, or NaN when either has no length. */
+function angleBetween(a, b, c, d) {
+    const ux = b.x - a.x, uy = b.y - a.y, uz = b.z - a.z;
+    const vx = d.x - c.x, vy = d.y - c.y, vz = d.z - c.z;
+    const lu = Math.sqrt(ux * ux + uy * uy + uz * uz);
+    const lv = Math.sqrt(vx * vx + vy * vy + vz * vz);
+    if (lu < 1e-6 || lv < 1e-6) return NaN;
+    const cos = (ux * vx + uy * vy + uz * vz) / (lu * lv);
+    return Math.acos(cos < -1 ? -1 : cos > 1 ? 1 : cos) * DEG;
 }
 
-// Interior angle at vertex `b`, in degrees. Returns NaN for degenerate geometry so
-// callers can distinguish "unknown" from "fully folded" (0 deg) -- treating an
-// occluded joint as folded biases every score toward Pointing_Up.
-// Written with scalar locals: this runs 10x per inference frame.
-function angleAt(a, b, c) {
-    if (!a || !b || !c) return NaN;
-    const abx = a.x - b.x, aby = a.y - b.y, abz = a.z - b.z;
-    const cbx = c.x - b.x, cby = c.y - b.y, cbz = c.z - b.z;
-    const lab = Math.sqrt(abx * abx + aby * aby + abz * abz);
-    const lcb = Math.sqrt(cbx * cbx + cby * cby + cbz * cbz);
-    if (lab < 1e-6 || lcb < 1e-6) return NaN;
-    const dot = (abx * cbx + aby * cby + abz * cbz) / (lab * lcb);
-    return Math.acos(dot < -1 ? -1 : dot > 1 ? 1 : dot) * 180 / Math.PI;
-}
-
-function fingerExtensionScore(lm, joints) {
-    const [mcp, pip, dip, tip] = joints;
-    if (!lm[mcp] || !lm[pip] || !lm[dip] || !lm[tip]) return EXT_UNKNOWN;
-    const pipAngle = angleAt(lm[mcp], lm[pip], lm[dip]);
-    const dipAngle = angleAt(lm[pip], lm[dip], lm[tip]);
-    if (Number.isNaN(pipAngle) && Number.isNaN(dipAngle)) return EXT_UNKNOWN;
-
-    // Re-normalise the straightness weights over whichever joints are readable so a
-    // single occluded DIP cannot cap the score at 0.58.
-    let straight = 0, wsum = 0;
-    if (!Number.isNaN(pipAngle)) { straight += 0.58 * smooth01(132, 169, pipAngle); wsum += 0.58; }
-    if (!Number.isNaN(dipAngle)) { straight += 0.27 * smooth01(130, 168, dipAngle); wsum += 0.27; }
-    const straightness = wsum > 0 ? (straight / wsum) * 0.85 : EXT_UNKNOWN * 0.85;
-
-    const wristPip = dist3(lm[0], lm[pip]);
-    if (wristPip < 1e-5) return clamp01(straightness);
-    const reach = 0.15 * smooth01(1.02, 1.22, dist3(lm[0], lm[tip]) / wristPip);
-    return clamp01(straightness + reach);
-}
-
-// The thumb has no PIP/DIP pair comparable to the fingers; abduction from the index
-// MCP is the reliable signal for "open hand" vs "fist/point".
-function thumbExtensionScore(lm) {
-    if (!lm[1] || !lm[2] || !lm[3] || !lm[4] || !lm[5] || !lm[17]) return EXT_UNKNOWN;
-    const ipAngle = angleAt(lm[2], lm[3], lm[4]);
-    const mcpAngle = angleAt(lm[1], lm[2], lm[3]);
-    const palmWidth = dist3(lm[5], lm[17]);
-    if (palmWidth < 1e-5) return EXT_UNKNOWN;
-    // Tip-to-index-MCP distance normalised by palm width: large when the thumb is
-    // splayed out, small when it is tucked across the palm.
-    const spread = smooth01(0.55, 1.05, dist3(lm[4], lm[5]) / palmWidth);
-    let straight = 0, wsum = 0;
-    if (!Number.isNaN(ipAngle))  { straight += smooth01(120, 165, ipAngle);  wsum += 1; }
-    if (!Number.isNaN(mcpAngle)) { straight += smooth01(120, 165, mcpAngle); wsum += 1; }
-    const straightness = wsum > 0 ? straight / wsum : EXT_UNKNOWN;
-    return clamp01(0.45 * straightness + 0.55 * spread);
-}
-
-// Z component of the unit palm normal in world-landmark space, or NaN when the palm
-// triangle is degenerate. |nz| near 1 means the palm faces the camera; near 0 means
-// it is edge-on, where 2D-projected heuristics become ambiguous.
-function palmNormalZ(lm) {
-    const wx = lm[0].x, wy = lm[0].y, wz = lm[0].z;
-    const ax = lm[5].x - wx, ay = lm[5].y - wy, az = lm[5].z - wz;
-    const bx = lm[17].x - wx, by = lm[17].y - wy, bz = lm[17].z - wz;
-    const nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx;
-    const nl = Math.sqrt(nx * nx + ny * ny + nz * nz);
-    return nl < 1e-9 ? NaN : nz / nl;
+/** How far a->b leans from straight up on screen, in degrees. Image y grows downwards. */
+function leanFromUp(a, b) {
+    const dx = b.x - a.x, dy = b.y - a.y;
+    const l = Math.sqrt(dx * dx + dy * dy);
+    return l < 1e-6 ? NaN : Math.acos(clamp(-dy / l, -1, 1)) * DEG;
 }
 
 /**
- * Score each supported gesture from landmark geometry alone.
+ * How straight a finger is, 0 (folded) to 1 (straight), from three signs that fail in
+ * different ways: the bend at the middle joint, how much further than that joint the
+ * tip reaches from the wrist, and whether the finger still runs the way the palm does.
  *
- * @param {Array<{x:number,y:number,z:number}>} normalized image-space landmarks (y down)
- * @param {Array<{x:number,y:number,z:number}>} [world] metric world landmarks (y up);
- *        preferred for the shape scores when present because they are scale-free
- * @returns {{Pointing_Up:number, Open_Palm:number, Victory:number, handScale:number, quality:number}}
- *          gesture scores in [0,1], apparent hand size (zoom proxy), and a [0,1]
- *          trust term describing how face-on the palm is presented
+ * The limits come from the photographs described in VALIDATION.md. Each sits in the gap
+ * between folded and straight fingers there; the pinky never opens quite as far.
  */
-export function geometryGestureScores(normalized, world) {
-    const useWorld = world?.length === 21;
-    const lm = useWorld ? world : normalized;
-    if (!lm?.length || lm.length < 21 || !lm[0]) {
-        return { Pointing_Up: 0, Open_Palm: 0, Victory: 0, handScale: 0, quality: 0 };
+function fingerStraightness(lm, [mcp, pip, dip, tip], isPinky) {
+    const wrist = lm[0];
+    if (!wrist || !lm[mcp] || !lm[pip] || !lm[dip] || !lm[tip]) return UNKNOWN;
+    const slack = isPinky ? 6 : 0;
+    let sum = 0, readable = 0;
+
+    const bend = angleBetween(lm[mcp], lm[pip], lm[pip], lm[dip]);
+    if (!Number.isNaN(bend)) { sum += 1 - smooth01(14 + slack, 42 + slack, bend); readable++; }
+
+    const toJoint = dist3(wrist, lm[pip]);
+    if (toJoint > 1e-6) {
+        sum += smooth01(0.98, isPinky ? 1.19 : 1.22, dist3(wrist, lm[tip]) / toJoint);
+        readable++;
     }
 
-    const eThumb  = thumbExtensionScore(lm);
-    const eIndex  = fingerExtensionScore(lm, FINGER_JOINTS.index);
-    const eMiddle = fingerExtensionScore(lm, FINGER_JOINTS.middle);
-    const eRing   = fingerExtensionScore(lm, FINGER_JOINTS.ring);
-    const ePinky  = fingerExtensionScore(lm, FINGER_JOINTS.pinky);
+    const turn = angleBetween(wrist, lm[mcp], lm[pip], lm[tip]);
+    if (!Number.isNaN(turn)) { sum += 1 - smooth01(50, 105, turn); readable++; }
 
-    const palmWidth = dist3(lm[5], lm[17]);
-    const handSpan  = dist3(lm[0], lm[9]);
-
-    // --- Pointing_Up -------------------------------------------------------
-    // Extended index, folded middle/ring/pinky, AND an index axis that is not
-    // pointing back along the palm. Verticality is scored generously so a relaxed,
-    // slightly-tilted point still reads, but a horizontal "finger gun" does not
-    // score identically to a raised finger.
-    let pointDirection = 0.5;
-    if (lm[5] && lm[8]) {
-        const dx = lm[8].x - lm[5].x, dy = lm[8].y - lm[5].y, dz = lm[8].z - lm[5].z;
-        const dl = Math.sqrt(dx * dx + dy * dy + dz * dz);
-        if (dl > 1e-6) {
-            // World landmarks are y-up; normalized landmarks are y-down.
-            const up = useWorld ? (dy / dl) : (-dy / dl);
-            pointDirection = smooth01(-0.35, 0.45, up);
-        }
-    }
-    const point = clamp01(
-        0.34 * eIndex + 0.17 * (1 - eMiddle) + 0.14 * (1 - eRing) + 0.13 * (1 - ePinky)
-        + 0.08 * (1 - eThumb) + 0.14 * pointDirection
-    );
-
-    // --- Victory -----------------------------------------------------------
-    // Fingertip separation carries real weight: two fingers held together is a much
-    // weaker Victory than a clear V.
-    const victorySeparation = palmWidth > 1e-5 ? dist3(lm[8], lm[12]) / palmWidth : 0;
-    const victory = clamp01(
-        0.24 * eIndex + 0.24 * eMiddle + 0.16 * (1 - eRing) + 0.16 * (1 - ePinky)
-        + 0.20 * smooth01(0.30, 0.78, victorySeparation)
-    );
-
-    // --- Open_Palm ---------------------------------------------------------
-    // Down-weight the weakest finger: the pinky is the most frequently mis-tracked
-    // landmark and should not veto an obvious open hand. The thumb participates,
-    // which separates a real open palm from "four fingers up, thumb tucked".
-    // (Branch-free top-3-of-4 instead of allocating and sorting an array.)
-    const weakest = Math.min(eIndex, eMiddle, eRing, ePinky);
-    const fingerCore = (eIndex + eMiddle + eRing + ePinky - weakest + 0.55 * weakest) / 3.55;
-    const openPalm = clamp01(0.82 * fingerCore + 0.18 * eThumb);
-
-    // --- Distance proxy ----------------------------------------------------
-    // Apparent hand size in image space drives palm zoom. Computed from normalized
-    // landmarks because metric world landmarks do not scale with camera distance.
-    let handScale = 0;
-    if (normalized?.length === 21 && normalized[0] && normalized[5] && normalized[9] && normalized[17]) {
-        handScale = clamp01(0.65 * dist2(normalized[5], normalized[17]) + 0.35 * dist2(normalized[0], normalized[9]) * 1.55);
-    } else if (useWorld && palmWidth > 1e-6) {
-        handScale = clamp01((0.62 * palmWidth + 0.38 * handSpan * 0.62) * 2.05);
-    }
-
-    // Confidence that the palm is presented face-on enough for the 2D-projected
-    // heuristics to be meaningful. Feeds the fusion stage as a geometry-trust term.
-    let quality = 1;
-    if (useWorld) {
-        const nz = palmNormalZ(lm);
-        if (!Number.isNaN(nz)) quality = clamp01(0.35 + 0.65 * smooth01(0.15, 0.60, Math.abs(nz)));
-    }
-
-    return { Pointing_Up: point, Open_Palm: openPalm, Victory: victory, handScale, quality };
+    return readable ? sum / readable : UNKNOWN;
 }
 
-// Canned MediaPipe labels that are not mapped to an action but are positive evidence
-// that the user is NOT performing one of our three gestures. Folding them into
-// `None` makes the fusion veto fire for a fist or thumbs-up instead of leaving
-// geometry unchallenged.
-const MP_NEGATIVE_LABELS = Object.freeze(['Closed_Fist', 'Thumb_Up', 'Thumb_Down', 'ILoveYou']);
-
-// Reused across calls: the classifier runs at up to ~26 Hz.
-const mlScores = { Pointing_Up: 0, Open_Palm: 0, Victory: 0, None: 0 };
+/**
+ * Whether the thumb stands out: how far its tip is from the ring finger, which it holds
+ * down in a V, in hand lengths. Measured as seen, because the model's depth folds in a
+ * thumb that is plainly out.
+ */
+function thumbOut(lm) {
+    const size = handSize(lm);
+    if (!lm[4] || !lm[14] || size < 1e-6) return UNKNOWN;
+    return smooth01(0.58, 0.78, Math.hypot(lm[4].x - lm[14].x, lm[4].y - lm[14].y) / size);
+}
 
 /**
- * Collapse MediaPipe's gesture categories into our label set.
+ * How sure it is that a fourth raised finger was invented, 0 to 1. Three fingers up with
+ * the thumb folded over the small one is often drawn as four, and the invented finger
+ * then lies on its neighbour. Four that are really up stand apart when the thumb is
+ * folded, and in a palm with the fingers together the thumb is not across it.
+ */
+function inventedFinger(lm) {
+    const size = handSize(lm);
+    if (!lm[4] || !lm[12] || !lm[16] || !lm[17] || !lm[20] || size < 1e-6) return 0;
+    const gap = (a, b) => Math.hypot(lm[a].x - lm[b].x, lm[a].y - lm[b].y) / size;
+    const folded = 1 - smooth01(0.38, 0.52, gap(4, 17));
+    const apart = Math.min(smooth01(0.28, 0.38, gap(16, 20)), smooth01(0.13, 0.21, gap(12, 16)));
+    return folded * (1 - apart);
+}
+
+/** |z| of the palm's unit normal: 1 faces the camera (either side), 0 is edge-on. */
+function palmFacing(lm) {
+    if (!lm[0] || !lm[5] || !lm[17]) return NaN;
+    const ax = lm[5].x - lm[0].x, ay = lm[5].y - lm[0].y, az = lm[5].z - lm[0].z;
+    const bx = lm[17].x - lm[0].x, by = lm[17].y - lm[0].y, bz = lm[17].z - lm[0].z;
+    const nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx;
+    const l = Math.sqrt(nx * nx + ny * ny + nz * nz);
+    return l < 1e-12 ? NaN : Math.abs(nz) / l;
+}
+
+// Every finger has to be right, so the worst one carries most of the weight. A plain
+// average lets three correct fingers hide a wrong one, which is how three raised
+// fingers used to come close to an open palm.
+function allOf(a, b, c, d) {
+    return 0.6 * Math.min(a, b, c, d) + 0.4 * (a + b + c + d) / 4;
+}
+
+const known = (v, fallback) => (Number.isNaN(v) ? fallback : v);
+
+/**
+ * Score each supported gesture from the hand's shape alone.
+ *
+ * Fingers are read from the image landmarks. The metric world landmarks look like the
+ * better source, being free of perspective, but on real photographs their depth is a
+ * guess that bends straight fingers: the index of a pointing hand overlaps a folded one
+ * there and is cleanly apart in the image. World landmarks are used where depth is the
+ * question: which way the palm faces.
+ *
+ * Both sets have y growing downwards.
+ *
+ * @param {Array<{x:number,y:number,z:number}>} normalized image landmarks in [0,1]
+ * @param {Array<{x:number,y:number,z:number}>} [world] metric world landmarks
+ * @param {number} [aspect] width / height of the camera frame. Landmarks are divided by
+ *        width and height separately, so angles are only right once this is undone.
+ * @returns {{Pointing_Up:number, Open_Palm:number, Victory:number, handScale:number, raised:number}}
+ *          gesture scores in [0,1]; apparent hand size in frame heights; and how
+ *          upright the hand is held, 0 for one hanging at rest
+ */
+export function geometryGestureScores(normalized, world, aspect = 1) {
+    if (!(normalized?.length >= 21) || !normalized[0] || !normalized[9]) {
+        return { Pointing_Up: 0, Open_Palm: 0, Victory: 0, handScale: 0, raised: 0 };
+    }
+    const k = Number.isFinite(aspect) && aspect > 0 ? aspect : 1;
+    const lm = normalized.map((p) => p && { x: p.x * k, y: p.y, z: (p.z || 0) * k });
+    const metric = world?.length >= 21 ? world : lm;
+
+    const index  = fingerStraightness(lm, FINGER_JOINTS.index);
+    const middle = fingerStraightness(lm, FINGER_JOINTS.middle);
+    const ring   = fingerStraightness(lm, FINGER_JOINTS.ring);
+    const pinky  = fingerStraightness(lm, FINGER_JOINTS.pinky, true);
+
+    // A hand is only a command while it is held up. Resting hands are usually half open
+    // and would otherwise read as a palm; they hang, and raised ones do not.
+    const raised = 1 - smooth01(55, 90, known(leanFromUp(lm[0], lm[9]), 180));
+    // Pointing sideways is how you reach the sides, so only downwards is refused.
+    const aim = lm[5] && lm[8] ? 1 - smooth01(95, 125, known(leanFromUp(lm[5], lm[8]), 180)) : 0;
+    // The hand around a phone or against a cheek has its fingers straight too, but across.
+    const fingersUp = lm[12] ? 1 - smooth01(45, 70, known(leanFromUp(lm[9], lm[12]), 0)) : UNKNOWN;
+    const facing = smooth01(0.20, 0.50, known(palmFacing(metric), 0.35));
+
+    return {
+        Pointing_Up: clamp01(allOf(index, 1 - middle, 1 - ring, 1 - pinky) * aim),
+        Open_Palm:   clamp01(allOf(index, middle, ring, pinky) * raised * fingersUp * facing
+                             * (1 - inventedFinger(lm))),
+        // A V with the thumb well out is a count of three.
+        Victory:     clamp01(allOf(index, middle, 1 - ring, 1 - pinky) * raised * (1 - 0.8 * thumbOut(lm))),
+        handScale: handSize(lm),
+        raised
+    };
+}
+
+// Palm width over palm length on a hand seen flat.
+const PALM_PROPORTION = 0.72;
+
+/**
+ * Apparent size of the hand on screen. Turning the hand shortens the palm one way and
+ * tipping it shortens the other, so the larger of the two measures hardly moves with
+ * either, and only distance changes it.
+ */
+function handSize(lm) {
+    const flat = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+    const length = flat(lm[0], lm[9]);
+    const width = lm[5] && lm[17] ? flat(lm[5], lm[17]) / PALM_PROPORTION : 0;
+    const size = Math.max(length, width);
+    return Number.isFinite(size) ? size : 0;
+}
+
+// Reused across calls: this runs for every camera reading.
+const mlScores = { Pointing_Up: 0, Open_Palm: 0, Victory: 0 };
+
+/**
+ * Pick our three gestures out of MediaPipe's categories. Its others (a fist, a thumb up,
+ * None) are dropped: see fuseGestureScores() for why they are not counted against.
  * NOTE: returns a shared scratch object that is overwritten on the next call.
  *
  * @param {Array<{categoryName:string, score:number}>} categories
@@ -218,15 +214,12 @@ export function mediaPipeGestureScores(categories) {
     mlScores.Pointing_Up = 0;
     mlScores.Open_Palm = 0;
     mlScores.Victory = 0;
-    mlScores.None = 0;
     for (const c of categories || []) {
         const name = c?.categoryName;
         // Object.hasOwn, not `in`: `in` also matches Object.prototype keys, so a
         // category literally named "constructor" would corrupt the map.
         if (name && Object.hasOwn(mlScores, name)) {
             mlScores[name] = Math.max(mlScores[name], clamp01(c.score));
-        } else if (name && MP_NEGATIVE_LABELS.includes(name)) {
-            mlScores.None = Math.max(mlScores.None, clamp01(c.score));
         }
     }
     return mlScores;
@@ -235,37 +228,26 @@ export function mediaPipeGestureScores(categories) {
 // Reused across calls so the fusion stage performs no per-frame allocation.
 const fused = { Pointing_Up: 0, Open_Palm: 0, Victory: 0 };
 
+// What the trained classifier may add. It is confident on textbook poses facing the
+// camera and answers None for most others that people make (the back of the hand, a palm
+// with the fingers together), so it can lift a gesture the shape half supports but its
+// None is not evidence against one.
+const RESCUE_CONFIDENCE = 0.70;
+const RESCUE_SHAPE = 0.30;
+const RESCUED_SCORE = 0.80;
+
 /**
- * Fuse the trained classifier with the geometric heuristics.
+ * Combine the hand's shape with the trained classifier.
  *
- * The neural classifier is the more trustworthy signal on canonical poses, so it
- * carries the majority weight. Geometry is retained because the canned classifier
- * drops out on partial occlusion and off-axis hands, but its influence is scaled by
- * `quality` (how face-on the palm is) so unreliable 2D-projected heuristics cannot
- * override a confident model prediction.
+ * The shape decides. On photographs of real hands, giving the trained classifier the
+ * majority vote recognised 70 % of the gestures and this recognises almost 99 % (VALIDATION.md).
  * NOTE: returns a shared scratch object that is overwritten on the next call.
  */
-export function fuseGestureScores(geom, ml, quality = 1) {
-    const q = clamp01(quality);
-    // Geometry weight ranges 0.30 (edge-on palm, geometry untrustworthy) to 0.46.
-    const wGeom = 0.30 + 0.16 * q;
-    const wMl   = 1 - wGeom;
-    const none  = clamp01(ml?.None);
+export function fuseGestureScores(geom, ml) {
     for (const name of GESTURE_NAMES) {
-        const g = clamp01(geom?.[name]);
-        const m = clamp01(ml?.[name]);
-        let score = wGeom * g + wMl * m;
-        // Mutual agreement is strong evidence: let a confident pair exceed the
-        // linear blend rather than being dragged down by it.
-        if (g > 0.80 && m > 0.55) score = Math.max(score, 0.84 + 0.14 * Math.min(g, m));
-        // Trust a very confident model even when geometry is mediocre (off-axis).
-        else if (m > 0.82) score = Math.max(score, 0.74 + 0.22 * m);
-        // Geometry alone can still activate, but only when it is unambiguous and
-        // the palm is well presented -- capped below the "agreement" ceiling.
-        else if (g > 0.88 && q > 0.75 && none < 0.55) score = Math.max(score, 0.70 + 0.10 * g);
-        // Explicit "no gesture" from the model vetoes weak geometry.
-        if (none > 0.70 && g < 0.72) score *= 0.72;
-        fused[name] = clamp01(score);
+        const shape = clamp01(geom?.[name]);
+        const rescued = clamp01(ml?.[name]) > RESCUE_CONFIDENCE && shape > RESCUE_SHAPE;
+        fused[name] = rescued ? Math.max(shape, RESCUED_SCORE) : shape;
     }
     return fused;
 }

@@ -110,19 +110,22 @@ describe('computeQualityProfile', () => {
         assert.equal(p.ultraLowTier, true);
         assert.equal(p.lowTier, true);
         assert.equal(p.targetFps, 50);
-        assert.equal(p.baselineInferenceFps, 12);
+        assert.equal(p.inferenceFpsCap, 24);
         assert.equal(p.initialBloom, 0.28);
         assert.deepEqual(p.visionDelegates, ['CPU']);
     });
 
-    test('gesture inference tries the GPU delegate first unless the renderer is software', () => {
-        const delegates = (rendererName, override = null) => computeQualityProfile({ ...desktop, rendererName, override }).visionDelegates;
+    test('hand reading goes to the processor the field is not using', () => {
+        const delegates = (rendererName, more) => computeQualityProfile({ ...desktop, rendererName, ...more }).visionDelegates;
         assert.deepEqual(delegates('ANGLE (NVIDIA, NVIDIA GeForce RTX 4080 Direct3D11 vs_5_0 ps_5_0, D3D11)'), ['GPU', 'CPU']);
-        assert.deepEqual(delegates('ANGLE (Intel, Intel(R) UHD Graphics 620 Direct3D11 vs_5_0 ps_5_0, D3D11)'), ['GPU', 'CPU']);
         assert.deepEqual(delegates(''), ['GPU', 'CPU']);
+        assert.deepEqual(delegates('ANGLE (Intel, Intel(R) UHD Graphics 620 Direct3D11 vs_5_0 ps_5_0, D3D11)'), ['CPU', 'GPU']);
+        assert.deepEqual(delegates('Mali-G52 MC2', { isMobile: true }), ['CPU', 'GPU']);
+        assert.deepEqual(delegates('Apple GPU', { isMobile: true }), ['CPU', 'GPU']);
+        // Emulated on the CPU, the GPU delegate is not offered at all.
         assert.deepEqual(delegates('ANGLE (Microsoft, Microsoft Basic Render Driver Direct3D11 vs_5_0 ps_5_0, D3D11)'), ['CPU']);
         // A forced tier changes the render budget, not what the hardware can run.
-        assert.deepEqual(delegates('llvmpipe (LLVM 15.0.7, 256 bits)', 'high'), ['CPU']);
+        assert.deepEqual(delegates('llvmpipe (LLVM 15.0.7, 256 bits)', { override: 'high' }), ['CPU']);
     });
 
     test('an override pins the tier and is reported as forced', () => {
@@ -144,20 +147,10 @@ describe('computeQualityProfile', () => {
         assert.equal(lite.lite, true);
         assert.equal(lite.initialRenderScale, 0.75);
         assert.equal(lite.initialParticleFraction, 0.72);
-        assert.equal(lite.baselineInferenceFps, 12);
 
         const forced = computeQualityProfile({ ...desktop, saveData: true, override: 'high' });
         assert.equal(forced.lite, false);
         assert.equal(forced.initialParticleFraction, 1);
-    });
-
-    test('inference baseline never exceeds the tier cap', () => {
-        for (const isMobile of [false, true]) {
-            for (const tier of QUALITY_TIERS) {
-                const p = computeQualityProfile({ ...desktop, isMobile, override: tier });
-                assert.ok(p.baselineInferenceFps <= p.inferenceFpsCap, `${tier}/${isMobile}`);
-            }
-        }
     });
 
     test('the profile is immutable', () => {

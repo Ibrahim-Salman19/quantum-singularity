@@ -118,8 +118,7 @@ test.describe('GPU / performance stats HUD', () => {
       const m = text.match(/(\d+)\s*(?:dc|draw calls)/);
       return m ? Number(m[1]) : -1;
     });
-    // The pipeline is RenderPass + UnrealBloomPass (multi-mip) + ShaderPass +
-    // OutputPass, so a correct per-frame total is comfortably above 1.
+    // The pipeline is RenderPass + the bloom pass (multi-mip) + ShaderPass, so a correct per-frame total is comfortably above 1.
     expect(calls).toBeGreaterThan(1);
   });
 

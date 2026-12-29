@@ -2,15 +2,75 @@
 
 ## [Unreleased]
 
+### Playing by hand
+- **Gestures are recognised.** Of 960 hands in photographs of people the classifier was not tuned on, 94 % get the right gesture, up from 66 %. The back of the hand and a palm with the fingers together now work. A hand holding a phone or touching a face is no longer an open palm, and a hand still on its way up rarely starts a gesture it is not making. [VALIDATION.md](./VALIDATION.md#hand-gestures-on-photographs) has the method and its limits.
+- **Showing a hand changes nothing until it moves.** A palm used to jump the zoom and a V used to set the turbulence to wherever the hand was.
+- **A ring on the picture** shows where the hand is and what it is doing ("Zoom 1.4x", "Turbulence 60%"). A strip names the three gestures, and the status line says what to change: raise the hand, center it, come closer, add light.
+- **The whole screen is within reach** without moving the hand to the edge of the camera's view, and the ring keeps up with the finger: it is carried forward along the finger's movement between readings of the camera, and after a quick reach it comes to rest in 69 ms instead of 165.
+- **Hand tracking runs in a worker**, so the picture no longer stops for every camera reading. It falls back to the page where that fails, and times the CPU against the GPU to keep the faster one.
+- **The resting hand is ignored.** With both hands in view the tracker used to follow the wrong one in about a quarter of the photographs tried.
+- **A blurred frame does not drop the gesture**, and one stray frame does not start one.
+
+### Sharper where there is room
+- **Phones that hold their frame rate now get a sharper picture.** A 2x phone used to stay at 1.15x however fast it was. Extra sharpness is the first thing given up when a device slows down.
+
+### Controls you can use while watching
+- **On a phone the controls no longer cover the shape.** They open as a sheet along the bottom, in reach of a thumb, or at the right when the phone is held sideways. The shape slides into the free space, so every setting can be seen working. Saved pictures stay centred.
+- **Short messages** use the width of the screen, and with the controls open they appear over the status bar.
+
+### The picture, rebuilt
+- **A black hole that bends light**: the disk, the stars and a new nebula backdrop go through one gravitational lens. The far side of the disk stands up over the shadow, a photon ring closes around it, and the side turning toward you is brighter.
+- **Shapes that match their names**: the lotus has petals, the tesseract has its 32 edges and 24 faces, the Clifford attractor is the iterated map, the Hopf fibration is made of linked circles, and the Lorenz butterfly is integrated instead of drawn from a formula that resembled it.
+- **The same sky every time**: stars come from a fixed seed, like the particles.
+- **Colour that survives density**: rendering is half-float and linear, each particle carries a fixed amount of light at any size, and the tone map keeps hue. The 8-bit targets of 6.0.0 stopped the white-out by clipping; this removes its cause.
+- **New palettes**: five authored ramps from cold to hot replace the hue-rotated ones. Changing palette fades from the colours on screen.
+- **The pointer winds the field into a vortex.** Before, it moved particles by 0.6 units at most, on a field about 200 across.
+- **Direct morphs**: a shape dissolves into dust and the next one condenses from it, straight from any shape to any other. It used to run through every shape in between.
+- **An opening**: cold dust falls in and lights up over three seconds. Skipped under `prefers-reduced-motion`.
+- **Beats send a wave** outward through the shape, inside the same limit of three a second.
+- **Shapes fit a phone held upright**: the camera steps back on tall screens.
+- **Smaller vision panel** until the camera is on.
+- **The interface makes room**: the page opens with the title alone over the forming field, and the panels fade out after seven seconds without input. Any movement brings them back. The welcome card is shorter and takes the status bar's place.
+- **README loop, screenshot and sharing card** show the new picture. `scripts/capture-media.mjs` now makes the card too.
+
 ### Changed
 - **Live address**: the site moved to https://quantumsingularity.vercel.app/.
+- **Three.js is served from the site itself**: the 9 files it loads are committed in `vendor/` instead of coming from jsdelivr. The page no longer needs a second host to work, and on load it contacts only its own origin and Google Fonts. The old import map also hashed only some of the files, leaving out `three.core.js`, the largest. `npm run vendor` updates the version, the hashes and the CSP together.
+- **Legible interface**: most text was between 6 and 10 px. Labels are now at least 10 px and reading text 11 to 13 px, the faint grey is lighter, and the title has a dark backing so it stays readable over a bright field.
+- **Save image (`S`)** now saves what is on screen, bloom included, at up to twice the window size. It used to render a separate scene without bloom and with points at half size.
+- **Pause** stops the field, not the page: a paused field can be turned, zoomed and recoloured.
+- **Less drawing for the same picture**: particles too faint to see one by one are thinned at random, and the kept ones carry their light. The black hole blends about a third fewer pixels.
+- **The site's own bloom pass** replaces Three.js's `UnrealBloomPass`: the same glow with fewer texture reads, no depth buffers and no full-screen blend.
+- **Adaptive quality** moved into `src/core/quality-governor.js`, with unit tests.
 
 ### Fixed
+- **A refused microphone looked like a dead button** while playing by hand on a phone, because the reason was hidden. It now shows, and the messages for camera and microphone say where to allow access.
+- **The guide fits a laptop screen**, and its privacy note is no longer missing on phones.
+- **Dead page when a download stalled**: the page looked ready, but no control worked and no message appeared. It now says so after 12 seconds, or at once if a file fails to load.
+- **Flashing limit**: beats could flash most of the screen up to 7 times a second. They are now limited to three in any second (WCAG 2.3.1), and there is no beat flash at all under `prefers-reduced-motion`.
+- **Camera left on in a hidden tab**: hiding the tab while the camera or microphone was still starting let it come up unseen. It is now stopped, and comes back with the tab.
+- **Camera start depended on one CDN**: the unpkg mirror for the MediaPipe runtime could never be reached, so any jsdelivr failure stopped hand tracking. Each mirror is now tried through the whole start-up, and a host that hangs is skipped after 12 seconds.
+- **No controls on tablets**: an iPad Pro or Galaxy Tab got neither the control panel nor the button that opens it. The same happened to a desktop window opened narrow and then widened.
+- **Quality stuck at the lowest step**: under a 30 FPS cap (battery savers) the governor lowered the resolution to the minimum, gained nothing and never recovered. On hardware just short of the target it kept switching back and forth.
+- **Sliders made the field jump**: positions were computed from time multiplied by speed, so after a minute a small change of Time Warp or Spacetime Warp threw every particle somewhere else.
+- **Zoom sprang back** to the default distance after every scroll or pinch.
+- **Shortcuts stopped working** as soon as a slider had been used.
+- **Saving 16 pictures destroyed the field**: each opened a new WebGL context, and browsers drop the oldest.
+- **"Link copied!" was shown even when nothing was copied.** If the browser refuses, the link is now put in the address bar and the message says so.
+- **A shared link opened in a tab that already shows the site was ignored.**
+- **Resizing the window while paused blanked the field.**
+- **Overlapping panels** on phones in landscape and at about 1024 px, where the status bar covered the control panel.
+- **Glow**: it is now equally wide at every pixel ratio, so a saved image matches the screen, and it also works on devices that cannot render to float buffers.
+- **GPU timer after a context loss**: the stats readout kept using timer objects from the lost context.
+- **Flaky exposure test**: it paused the fake clock 100 ms ahead, which failed when the machine was slower than that to answer.
 - **Slow hand tracking without a GPU**: on a software renderer (SwiftShader, llvmpipe, Microsoft Basic Render Driver), the MediaPipe "GPU" delegate is emulated on the CPU. Under SwiftShader its first inference took 24 s and later ones 2.6 s, against 5.7 s and 1.2 s for the CPU delegate. The recognizer now uses the CPU delegate there. A real GPU still tries the GPU delegate first.
 - **Permissions-Policy warning**: `bluetooth` is not a policy-controlled feature in Chromium, which logged a warning on every page load.
 
 ### Added
-- **End-to-end hand test**: the fake camera shows a photo of a V sign, and the test requires a confirmed VICTORY. The camera test before it only checked the no-hand state.
+- **Pause, Copy link, Save image and Reset buttons** in the control panel. These were keyboard-only, so phones and tablets had no way to use them.
+- **Tests**: 106 more unit tests and 49 more browser tests covering the changes above, except the GPU timer, which needs real hardware. `exposure.spec.ts` now looks at all six shapes, at the parts of the black hole, at what the pointer does and at the fit on a phone.
+- **Static audit**: 13 checks. It now recomputes the hashes of the vendored files, compares them with the npm release, checks that the script and stylesheet agree on the layout breakpoint, and checks that every spec file runs in CI.
+- **End-to-end hand test**: the fake camera shows a photo of a V sign, and the test requires a confirmed V sign. The camera test before it only checked the no-hand state.
 
 ## [6.0.0] - 2026-11-22 (Modular Architecture, Unit-Tested Core, Strict CSP)
 

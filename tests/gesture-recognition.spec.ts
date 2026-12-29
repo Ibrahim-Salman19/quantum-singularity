@@ -58,12 +58,9 @@ test.describe('Gesture geometry classifier', () => {
     expect(s.Victory).toBeLessThan(0.60);
   });
 
-  test('two fingers held together scores lower than a spread V', async ({ page }) => {
-    // Fingertip separation carries real weight now; previously a closed pair scored
-    // essentially the same as a proper Victory.
-    const spread = await geom(page, POSES.victory());
-    const together = await geom(page, POSES.twoTogether());
-    expect(together.Victory).toBeLessThan(spread.Victory);
+  test('two fingers held together count as a V as well', async ({ page }) => {
+    // Half of the people asked for two raised fingers hold them together (VALIDATION.md).
+    expect((await geom(page, POSES.twoTogether())).Victory).toBeGreaterThan(0.9);
   });
 
   test('open palm and victory are clearly separated, not near-ties', async ({ page }) => {
@@ -75,13 +72,12 @@ test.describe('Gesture geometry classifier', () => {
     expect(vic.Victory - vic.Open_Palm).toBeGreaterThan(0.15);
   });
 
-  test('a horizontal point scores lower than a raised point', async ({ page }) => {
-    // Pointing_Up now considers direction; it used to ignore orientation entirely.
-    const up = await geom(page, makeHand({ thumb: 0.75, index: 0, middle: 1, ring: 1, pinky: 1 }));
-    const sideways = await geom(page, makeHand({
-      thumb: 0.75, index: 0, middle: 1, ring: 1, pinky: 1, tilt: Math.PI / 2
-    }));
-    expect(sideways.Pointing_Up).toBeLessThan(up.Pointing_Up);
+  test('pointing sideways is as good as pointing up', async ({ page }) => {
+    // It is how a hand reaches the left and right of the screen.
+    const pose = { thumb: 0.75, index: 0, middle: 1, ring: 1, pinky: 1 };
+    const up = await geom(page, makeHand(pose));
+    const sideways = await geom(page, makeHand({ ...pose, tilt: Math.PI / 2 }));
+    expect(Math.abs(sideways.Pointing_Up - up.Pointing_Up)).toBeLessThan(0.02);
   });
 
   test('scores are scale invariant (near vs far hand)', async ({ page }) => {
@@ -101,10 +97,9 @@ test.describe('Gesture geometry classifier', () => {
     }
   });
 
-  test('palm-normal quality drops for an edge-on hand', async ({ page }) => {
-    const faceOn = await geom(page, makeHand({ spread: 0.55 }));
+  test('an open hand seen edge-on is not a palm', async ({ page }) => {
     const edgeOn = await geom(page, makeHand({ spread: 0.55, roll: Math.PI / 2 }));
-    expect(edgeOn.quality).toBeLessThan(faceOn.quality);
+    expect(edgeOn.Open_Palm).toBeLessThan(0.1);
   });
 
   test('malformed landmark input never throws or returns NaN', async ({ page }) => {
@@ -270,41 +265,25 @@ test.describe('Gesture temporal hysteresis', () => {
 test.describe('Gesture fusion', () => {
   test.beforeEach(async ({ page }) => boot(page));
 
-  test('a confident classifier prediction survives mediocre geometry', async ({ page }) => {
+  test('a confident classifier prediction lifts a shape that is half there', async ({ page }) => {
     const { fused, activate } = await page.evaluate(() => ({
       fused: window.__qsGesture.fuseGestureScores(
         { Pointing_Up: 0.45, Open_Palm: 0.2, Victory: 0.2 },
-        { Pointing_Up: 0.96, Open_Palm: 0.01, Victory: 0.01, None: 0.02 },
-        0.5
+        { Pointing_Up: 0.96, Open_Palm: 0.01, Victory: 0.01 }
       ),
       activate: window.__qsGesture.thresholds.GESTURE_ACTIVATE
     }));
     expect(fused.Pointing_Up).toBeGreaterThan(activate);
   });
 
-  test('an explicit None from the classifier suppresses weak geometry', async ({ page }) => {
+  // MediaPipe's classifier answers None for most real poses, and giving that a vote hid
+  // three gestures in ten (VALIDATION.md).
+  test('None from the classifier does not hide a clear gesture', async ({ page }) => {
     const fused = await page.evaluate(() => window.__qsGesture.fuseGestureScores(
-      { Pointing_Up: 0.60, Open_Palm: 0.2, Victory: 0.2 },
-      { Pointing_Up: 0.05, Open_Palm: 0.02, Victory: 0.02, None: 0.95 },
-      1
+      { Pointing_Up: 0.90, Open_Palm: 0.2, Victory: 0.2 },
+      window.__qsGesture.mediaPipeGestureScores([{ categoryName: 'None', score: 0.95 }])
     ));
-    expect(fused.Pointing_Up).toBeLessThan(0.5);
-  });
-
-  test('agreement between geometry and classifier is boosted', async ({ page }) => {
-    const fused = await page.evaluate(() => window.__qsGesture.fuseGestureScores(
-      { Pointing_Up: 0.90, Open_Palm: 0.1, Victory: 0.1 },
-      { Pointing_Up: 0.92, Open_Palm: 0.02, Victory: 0.02, None: 0.04 },
-      1
-    ));
-    expect(fused.Pointing_Up).toBeGreaterThan(0.90);
-  });
-
-  test('non-actionable canned labels feed the None veto', async ({ page }) => {
-    const ml = await page.evaluate(() => window.__qsGesture.mediaPipeGestureScores([
-      { categoryName: 'Closed_Fist', score: 0.93 }
-    ]));
-    expect(ml.None).toBeGreaterThan(0.9);
+    expect(fused.Pointing_Up).toBe(0.90);
   });
 
   test('prototype keys cannot pollute the classifier score map', async ({ page }) => {
@@ -313,83 +292,54 @@ test.describe('Gesture fusion', () => {
       { categoryName: 'Victory', score: 0.7 }
     ]));
     expect(ml.Victory).toBeCloseTo(0.7, 5);
-    expect(Object.keys(ml).sort()).toEqual(['None', 'Open_Palm', 'Pointing_Up', 'Victory']);
+    expect(Object.keys(ml).sort()).toEqual(['Open_Palm', 'Pointing_Up', 'Victory']);
   });
 });
 
-test.describe('Hand to NDC mapping', () => {
+test.describe('Pointing at the screen', () => {
   test.beforeEach(async ({ page }) => boot(page));
 
-  test('is physical and window-independent: ground travel ratio matches the camera frame', async ({ page }) => {
-    const out = await page.evaluate(() => {
+  test('the same hand movement covers the same distance across and down, on any screen', async ({ page }) => {
+    const ratios = await page.evaluate(() => {
       const g = window.__qsGesture;
-      const THREE = g.THREE;
-      const plane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
-      const ground = new THREE.Vector3();
-      const measure = (viewAspect) => {
-        g.setFrameAspect(4 / 3);
+      const { THREE } = g;
+      g.setFrameAspect(4 / 3);
+      return [16 / 9, 4 / 3, 9 / 19].map((viewAspect) => {
         const camera = new THREE.PerspectiveCamera(60, viewAspect, 0.5, 2000);
         camera.position.set(0, 0, 140);
-        camera.lookAt(0, 0, 0);
         camera.updateMatrixWorld(true);
-        camera.updateProjectionMatrix();
-        const r = new THREE.Raycaster();
-        const project = (nx, ny) => {
+        const plane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
+        const ray = new THREE.Raycaster();
+        const project = (x, y) => {
           const v = new THREE.Vector2();
-          g.handToNDC(nx, ny, v, viewAspect);
-          r.setFromCamera(v, camera);
-          r.ray.intersectPlane(plane, ground);
-          return { x: ground.x, y: ground.y };
+          g.handToScreen(x, y, v, viewAspect);
+          ray.setFromCamera(v, camera);
+          return ray.ray.intersectPlane(plane, new THREE.Vector3());
         };
-        const c = project(0.5, 0.5);
-        const dx = project(0.6, 0.5);
-        const dy = project(0.5, 0.6);
-        return { wx: Math.abs(dx.x - c.x), wy: Math.abs(dy.y - c.y) };
+        // One centimetre across is 3/4 as much of a 4:3 frame as one centimetre down.
+        const c = project(0.5, 0.4), across = project(0.5 + 0.03, 0.4), down = project(0.5, 0.4 + 0.04);
+        return Math.abs(across.x - c.x) / Math.abs(down.y - c.y);
+      });
+    });
+    for (const ratio of ratios) expect(ratio).toBeCloseTo(1, 5);
+  });
+
+  test('a finger moved to the right of the person moves the field to the right', async ({ page }) => {
+    const x = await page.evaluate(({ left, right }) => {
+      const g = window.__qsGesture;
+      const at = (lm) => {
+        g.releaseGesture();
+        g.applyGesture('Pointing_Up', lm, 1000, 0.2, 0.04);
+        const { handWorldPos } = g.animationState();
+        return new g.THREE.Vector3(handWorldPos.x, handWorldPos.y, handWorldPos.z).project(g.camera).x;
       };
-      // Equal fractional hand travel must move the ground point by the same
-      // physical-world ratio as the camera frame itself (4:3), and that ratio must
-      // NOT change when the viewport aspect changes.
-      const wide = measure(16 / 9);
-      const square = measure(4 / 3);
-      return { rWide: wide.wx / wide.wy, rSquare: square.wx / square.wy };
+      // The camera sees them mirrored: their right is the left of its picture.
+      return { left: at(left), right: at(right) };
+    }, {
+      left: makeHand({ thumb: 0.75, middle: 1, ring: 1, pinky: 1, centerX: 0.7 }).normalized,
+      right: makeHand({ thumb: 0.75, middle: 1, ring: 1, pinky: 1, centerX: 0.3 }).normalized
     });
-    expect(Math.abs(out.rWide - 4 / 3)).toBeLessThan(0.02);
-    expect(Math.abs(out.rSquare - 4 / 3)).toBeLessThan(0.02);
-    expect(Math.abs(out.rWide - out.rSquare)).toBeLessThan(0.02);
-  });
-
-  test('centres correctly and stays clamped inside NDC', async ({ page }) => {
-    const out = await page.evaluate(() => {
-      const g = window.__qsGesture;
-      const v = { x: 0, y: 0, set(a, b) { this.x = a; this.y = b; } };
-      g.handToNDC(0.5, 0.5, v); const centre = { x: v.x, y: v.y };
-      const extremes = [];
-      for (const [a, b] of [[0, 0], [1, 1], [0, 1], [1, 0], [-1, 2]]) {
-        g.handToNDC(a, b, v);
-        extremes.push({ x: v.x, y: v.y });
-      }
-      return { centre, extremes };
-    });
-    expect(Math.abs(out.centre.x)).toBeLessThan(1e-6);
-    expect(Math.abs(out.centre.y)).toBeLessThan(1e-6);
-    for (const e of out.extremes) {
-      expect(e.x).toBeGreaterThanOrEqual(-1);
-      expect(e.x).toBeLessThanOrEqual(1);
-      expect(e.y).toBeGreaterThanOrEqual(-1);
-      expect(e.y).toBeLessThanOrEqual(1);
-    }
-  });
-
-  test('mirroring: moving the hand right moves the attractor right', async ({ page }) => {
-    // The preview is mirrored (scaleX(-1)); applyGesture pre-mirrors x, so a larger
-    // mirrored x must map to a larger NDC x.
-    const out = await page.evaluate(() => {
-      const g = window.__qsGesture;
-      const v = { x: 0, y: 0, set(a, b) { this.x = a; this.y = b; } };
-      g.handToNDC(1 - 0.7, 0.5, v); const handRight = v.x;
-      g.handToNDC(1 - 0.3, 0.5, v); const handLeft = v.x;
-      return { handRight, handLeft };
-    });
-    expect(out.handRight).toBeLessThan(out.handLeft);
+    expect(x.right).toBeGreaterThan(0.2);
+    expect(x.left).toBeLessThan(-0.2);
   });
 });

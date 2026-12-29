@@ -105,6 +105,26 @@ describe('detectAudioOnset', () => {
         assert.equal(third.pulse, 1);
     });
 
+    test('never fires more than three times in any one second, whatever the input (WCAG 2.3.1)', () => {
+        // Bass alternating between silence and full scale is the worst case: every rise
+        // is an onset. Offsets and frame rates move the hits relative to the window.
+        for (const fps of [30, 60, 144]) {
+            for (const period of [2, 3, 7, 12]) {
+                let state = { bassAvg: 0, pulse: 0, cooldownUntil: 0 };
+                const hits = [];
+                for (let frame = 0; frame < fps * 10; frame++) {
+                    const now = 1000 + frame * 1000 / fps;
+                    const raw = frame % period < period / 2 ? 1 : 0;
+                    const next = detectAudioOnset(raw, state.bassAvg, state.pulse, state.cooldownUntil, now, 1 / fps, o());
+                    if (next.cooldownUntil !== state.cooldownUntil) hits.push(now);
+                    state = next;
+                }
+                assert.ok(hits.length > 10, `${fps} fps, period ${period}: the detector should be firing (${hits.length})`);
+                for (let i = 3; i < hits.length; i++) assert.ok(hits[i] - hits[i - 3] > 1000, `four flashes within ${hits[i] - hits[i - 3]} ms at ${fps} fps`);
+            }
+        }
+    });
+
     test('a pulse decays toward zero between hits', () => {
         let state = detectAudioOnset(0.9, 0.2, 0, 0, 1000, dt, o());
         for (let i = 1; i <= 60; i++) {

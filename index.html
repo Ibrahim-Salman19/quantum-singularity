@@ -63,10 +63,10 @@
           "featureList": [
             "Up to 110,000 procedural particles computed in the vertex shader, with no position buffer",
             "6 morphing mathematical topologies (Singularity Accretion, Quantum Lotus, 4D Tesseract, Clifford Attractor, Hopf Fibration, Lorenz Manifold)",
-            "On-device neural & geometric sensor fusion for hand tracking via MediaPipe Tasks Vision",
+            "On-device hand tracking via MediaPipe Tasks Vision, in a worker, with a gesture classifier measured on photographs of real hands",
             "4-band real-time audio FFT with adaptive beat detection",
-            "Bloom, aspect-ratio corrected chromatic aberration, and gamma-space grain synthesis",
-            "Adaptive quality: GPU-tier detection plus a frame-time governor for pixel ratio, particle count and inference rate",
+            "Gravitational lensing, Doppler beaming, HDR bloom and hue-preserving tone mapping",
+            "Adaptive quality: GPU-tier detection plus a frame-time governor for pixel ratio and particle count",
             "Full keyboard accessibility and WCAG AA contrast compliance"
           ],
           "author": {
@@ -81,10 +81,10 @@
         {
           "@type": "TechArticle",
           "@id": "https://quantumsingularity.vercel.app/#tech-article",
-          "headline": "Quantum Singularity: Procedural GPU Particle Simulation with On-Device Gesture & Audio Fusion",
-          "description": "In-depth engineering documentation of high-performance WebGL 2 procedural shaders, dual-signal MediaPipe sensor fusion, and frame-rate independent physics.",
+          "headline": "Quantum Singularity: Procedural GPU Particle Simulation Played with Hands and Sound",
+          "description": "In-depth engineering documentation of high-performance WebGL 2 procedural shaders, on-device hand control with MediaPipe, and frame-rate independent physics.",
           "articleSection": "Computer Graphics & Machine Learning",
-          "keywords": ["WebGL 2", "MediaPipe", "Web Audio API", "Particle Simulation", "Hopf Fibration", "Lorenz Attractor", "Creative Coding", "Sensor Fusion", "Zero GC"],
+          "keywords": ["WebGL 2", "MediaPipe", "Web Audio API", "Particle Simulation", "Hopf Fibration", "Lorenz Attractor", "Creative Coding", "Hand Tracking", "Zero GC"],
           "about": [
             { "@type": "Thing", "name": "WebGL 2" },
             { "@type": "Thing", "name": "Procedural Particle Physics" },
@@ -107,7 +107,7 @@
               "name": "How does Quantum Singularity simulate 110,000 particles with zero CPU overhead?",
               "acceptedAnswer": {
                 "@type": "Answer",
-                "text": "Quantum Singularity derives all particle 3D coordinates entirely within the GLSL vertex shader using procedural mathematical functions parameterized by the particle vertex ID (gl_VertexID) and elapsed time. Because positions are calculated on the GPU, zero bytes of position buffer arrays are uploaded from CPU to GPU each frame."
+                "text": "Quantum Singularity derives all particle 3D coordinates entirely within the GLSL vertex shader using procedural mathematical functions of a per-particle index, a hash of the vertex number and elapsed time. Because positions are calculated on the GPU, there is no position buffer and no particle data is uploaded per frame."
               }
             },
             {
@@ -115,7 +115,7 @@
               "name": "How does on-device hand gesture tracking work in Quantum Singularity?",
               "acceptedAnswer": {
                 "@type": "Answer",
-                "text": "Quantum Singularity fuses two independent classifiers on-device: Google MediaPipe's neural model (running via WebAssembly) and an orientation-invariant geometric landmark analyzer measuring finger joint flexion and palm-normal vectors. Their scores are blended with dynamic quality weighting and temporal state machine hysteresis, running 100% locally with zero cloud egress."
+                "text": "Google MediaPipe's hand model runs in the browser through WebAssembly, in a worker so the picture keeps moving. It finds 21 points on the hand; a hand-written classifier reads which fingers are straight, and a time-based state machine decides when a gesture is meant. Camera frames never leave the device."
               }
             },
             {
@@ -123,7 +123,7 @@
               "name": "What mathematical topologies are featured in Quantum Singularity?",
               "acceptedAnswer": {
                 "@type": "Answer",
-                "text": "The simulation features six dynamic topological manifolds: Keplerian Accretion Disk, Phyllotaxis Lotus (golden angle spiral at 137.508 degrees), 4D Tesseract hypercube projection, Clifford Strange Attractor, Hopf Fibration (mapping 3-sphere to 2-sphere), and the Lorenz Chaotic Manifold."
+                "text": "The simulation features six shapes: a black hole with a Keplerian accretion disk, a lotus whose petal whorls turn by the golden angle (137.508 degrees), a 4D tesseract projected to 3D, the Clifford strange attractor, the Hopf fibration (linked circles of the 3-sphere), and the Lorenz attractor."
               }
             },
             {
@@ -131,7 +131,7 @@
               "name": "How does the audio reactivity work in real-time?",
               "acceptedAnswer": {
                 "@type": "Answer",
-                "text": "The Web Audio API AnalyserNode splits live microphone input into four psychoacoustic frequency bands: Sub-Bass (20-60 Hz), Bass (60-250 Hz), Mid (250-2000 Hz), and Treble (2000-8000 Hz). An exponential moving average automatically calibrates to the room ambient noise floor for adaptive beat detection without manual sensitivity sliders."
+                "text": "The Web Audio API AnalyserNode splits live microphone input into four psychoacoustic frequency bands: Sub-Bass (20-80 Hz), Mid-Bass (80-250 Hz), Mid (250-2000 Hz), and Treble (2000-8000 Hz). An exponential moving average automatically calibrates to the room ambient noise floor for adaptive beat detection without manual sensitivity sliders."
               }
             }
           ]
@@ -144,15 +144,38 @@
     <link rel="manifest" href="/manifest.json">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
-    <link rel="preconnect" href="https://unpkg.com" crossorigin>
-    <link rel="preconnect" href="https://storage.googleapis.com" crossorigin>
     <link rel="stylesheet" id="webfonts" href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;700&amp;display=swap" media="print">
     <script src="src/fonts.js" async></script>
     <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;700&amp;display=swap"></noscript>
     <link rel="stylesheet" href="src/styles.css">
+<!-- Written by scripts/vendor-three.mjs. Must stay above the module preloads: some
+     browsers ignore an import map that appears after a module has been requested. -->
+<script type="importmap">
+{
+    "imports": {
+        "three": "./vendor/three-0.185.1/three.module.min.js",
+        "three/addons/": "./vendor/three-0.185.1/addons/"
+    },
+    "integrity": {
+        "./vendor/three-0.185.1/addons/controls/OrbitControls.js": "sha384-4rziNxOBZKQ69i+w+f89KJ55TCYquwchVbByQwmaOeIOXdOU2PLDn3kOfXHwIJC9",
+        "./vendor/three-0.185.1/addons/postprocessing/EffectComposer.js": "sha384-9Rdp95mYHRj8gGxPz4TqkDaCUh8rd67b7V5slkjz7GA9uNXtykhptQdEPPOocbUn",
+        "./vendor/three-0.185.1/addons/postprocessing/MaskPass.js": "sha384-5MFlCMNYgjI2KQDXH12DjwyKtWiXRsrFMMGKIP3pCQemWtt1INLwPKwZDF0TEKG9",
+        "./vendor/three-0.185.1/addons/postprocessing/Pass.js": "sha384-927X5fcqlqKPsXZV1w3tv5BZx797OXX3D/TDJk0FHwJd12z58B5aqS77g5LZoprI",
+        "./vendor/three-0.185.1/addons/postprocessing/RenderPass.js": "sha384-uXlYrFHzQTAiW5xsJFs0kB/Pym7jA0qunZ+aS1V25CJ1MjaKbgNQv5SjoEzNoa4F",
+        "./vendor/three-0.185.1/addons/postprocessing/ShaderPass.js": "sha384-0DjIyth2/18aCmCo4x7GEOqSJTu3uNx5ptRg+rlkZ7zs9MlNfUXVEhbUuzVzglaG",
+        "./vendor/three-0.185.1/addons/shaders/CopyShader.js": "sha384-Hxod3deUgRexb42wOr+7J8ySu/QNr1oXlCfY9bivrSKBseng+R34eirHq/Rvvxee",
+        "./vendor/three-0.185.1/three.core.min.js": "sha384-rx+KIp/9ptjArhnFAcpVoOc/ynktDsRtRJKIbC7YVKylEvFu8sgmzk9RmQ+CIV48",
+        "./vendor/three-0.185.1/three.module.min.js": "sha384-QHQk1LzjJlJYNdthXjKCmffpDRZL3EqJ7LfqBzyKyvGgjAYM2ZVuYtFGg42NcAJ/",
+        "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.35/vision_bundle.mjs": "sha384-Ll1OFMb+0geb9fpvYvxFbnpB/UjqBeQ2iVta6EtAGmIW2s0Oed/AhFDe+32PXnKs",
+        "https://unpkg.com/@mediapipe/tasks-vision@0.10.35/vision_bundle.mjs": "sha384-Ll1OFMb+0geb9fpvYvxFbnpB/UjqBeQ2iVta6EtAGmIW2s0Oed/AhFDe+32PXnKs"
+    }
+}
+</script>
+    <link rel="modulepreload" href="src/main.js">
+    <link rel="modulepreload" href="vendor/three-0.185.1/three.module.min.js" integrity="sha384-QHQk1LzjJlJYNdthXjKCmffpDRZL3EqJ7LfqBzyKyvGgjAYM2ZVuYtFGg42NcAJ/">
+    <link rel="modulepreload" href="vendor/three-0.185.1/three.core.min.js" integrity="sha384-rx+KIp/9ptjArhnFAcpVoOc/ynktDsRtRJKIbC7YVKylEvFu8sgmzk9RmQ+CIV48">
 </head>
-<body>
+<body data-stage="opening">
 <noscript>
     <div style="position:fixed;top:0;left:0;right:0;z-index:9999;background:#0c100f;color:#edf1ee;padding:16px 24px;border-bottom:1px solid #8fcbb8;font-family:sans-serif;text-align:center;">
         <strong>Quantum Singularity</strong> &mdash; WebGL 2 GPU Particle Simulation. Please enable JavaScript in your browser to experience the real-time simulation and on-device gesture tracking. Read technical specifications at <a href="/llms.txt" style="color:#8fcbb8;">llms.txt</a> and <a href="/ARCHITECTURE.md" style="color:#8fcbb8;">ARCHITECTURE.md</a>.
@@ -175,7 +198,7 @@
             </div>
         </div>
         <div class="active-topology"><span>Topology</span><strong id="info-title">Singularity Accretion</strong></div>
-        <p id="info-desc">GPU particles / black hole jets / adaptive bloom</p>
+        <p id="info-desc">Keplerian disk / bent light / relativistic beaming</p>
         <div class="info-meta" aria-label="Experience capabilities">
             <span>WebGL 2</span><span>Adaptive render</span><span>Local vision</span><span>Local audio</span>
         </div>
@@ -185,7 +208,12 @@
     <div id="controls" class="glass-panel collapsed">
         <div class="control-heading">
             <span>Control surface</span>
-            <span class="control-hint">R resets</span>
+        </div>
+        <div class="control-actions" role="group" aria-label="Scene actions">
+            <button type="button" id="pause-btn" title="Pause or resume (Space)">Pause</button>
+            <button type="button" id="share-btn" title="Copy a link to this scene (C)">Copy link</button>
+            <button type="button" id="snapshot-btn" title="Save an image (S)">Save image</button>
+            <button type="button" id="reset-btn" title="Reset controls and view (R)">Reset</button>
         </div>
 
         <div class="control-section">
@@ -213,11 +241,11 @@
         <div class="control-section">
             <div class="section-label">Appearance</div>
             <div class="palette-swatches" id="palette-swatches" role="group" aria-label="Particle palettes">
-                <button type="button" class="swatch active" data-pal="0" aria-pressed="true" style="background:linear-gradient(90deg,#00d9b2,#315ed9)" aria-label="Deep Space Teal" title="Deep Space Teal"></button>
-                <button type="button" class="swatch" data-pal="1" aria-pressed="false" style="background:linear-gradient(90deg,#e54465,#d89b43)" aria-label="Solar Supernova" title="Solar Supernova"></button>
-                <button type="button" class="swatch" data-pal="2" aria-pressed="false" style="background:linear-gradient(90deg,#9a4ec4,#49bec2)" aria-label="Ion Violet" title="Ion Violet"></button>
-                <button type="button" class="swatch" data-pal="3" aria-pressed="false" style="background:linear-gradient(90deg,#54bd7d,#4aa6c2)" aria-label="Aurora" title="Aurora"></button>
-                <button type="button" class="swatch" data-pal="4" aria-pressed="false" style="background:linear-gradient(90deg,#d86a45,#7650b8)" aria-label="Spectrum" title="Spectrum"></button>
+                <button type="button" class="swatch active" data-pal="0" aria-pressed="true" style="background:linear-gradient(90deg,#1663b8,#12c4b4,#a5ecc4,#ffc987)" aria-label="Deep Space Teal" title="Deep Space Teal"></button>
+                <button type="button" class="swatch" data-pal="1" aria-pressed="false" style="background:linear-gradient(90deg,#a81d43,#f0582a,#ffb347,#fff0c9)" aria-label="Solar Supernova" title="Solar Supernova"></button>
+                <button type="button" class="swatch" data-pal="2" aria-pressed="false" style="background:linear-gradient(90deg,#6a2fd0,#c94fe0,#6fd0ff,#e9f4ff)" aria-label="Ion Violet" title="Ion Violet"></button>
+                <button type="button" class="swatch" data-pal="3" aria-pressed="false" style="background:linear-gradient(90deg,#0f8f86,#3fe08a,#c6f36a,#ffb3dd)" aria-label="Aurora" title="Aurora"></button>
+                <button type="button" class="swatch" data-pal="4" aria-pressed="false" style="background:linear-gradient(90deg,#a838dd,#f2477a,#ffa53a,#62ecc8)" aria-label="Spectrum" title="Spectrum"></button>
             </div>
             <div class="cg" id="cg-psize"></div>
             <div class="cg" id="cg-bloom"></div>
@@ -235,7 +263,7 @@
         <div id="nui-dot" aria-hidden="true"></div>
     </div>
 
-    <p id="nstatus" role="status" aria-live="polite">Camera off. Mouse and touch ready.</p>
+    <p id="nstatus" role="status" aria-live="polite" class="idle">Camera off</p>
     <button type="button" id="camera-toggle" class="camera-toggle-btn" aria-pressed="false">Enable camera</button>
 
     <div id="cam-wrap">
@@ -246,9 +274,9 @@
     </div>
 
     <div class="legend" aria-label="Gesture mapping">
-        <div><span class="gesture-code">Point</span><span>Attract field</span></div>
-        <div><span class="gesture-code">Palm</span><span>Control distance</span></div>
-        <div><span class="gesture-code">Victory</span><span>Add turbulence</span></div>
+        <div><span class="gesture-code">Point</span><span>Steer the field</span></div>
+        <div><span class="gesture-code">Palm</span><span>Push or pull to zoom</span></div>
+        <div><span class="gesture-code">V sign</span><span>Slide for turbulence</span></div>
     </div>
 
     <div class="gesture-readout">
@@ -261,28 +289,36 @@
     <div class="input-divider" aria-hidden="true"></div>
     <button type="button" id="audio-toggle" class="camera-toggle-btn mic-toggle-btn" aria-pressed="false">Enable microphone</button>
     <div id="abar-wrap" class="level-wrap" aria-hidden="true"><div id="abar" class="level-fill"></div></div>
-    <p id="astatus" class="sub-status" role="status" aria-live="polite">Sound off. Field responds to touch and vision only.</p>
+    <p id="astatus" class="sub-status idle" role="status" aria-live="polite">Sound off</p>
 </div>
 
 <!-- Runtime status -->
 <div id="bottom-hud" class="glass-panel" aria-label="Runtime status">
-    <div class="hud-item"><span class="hud-label">Render</span><span id="hud-mode">GPU accelerated</span></div>
-    <div class="hud-item"><span class="hud-label">Field</span><span id="hud-particles">80K PTS</span></div>
+    <div class="hud-item"><span class="hud-label">Render</span><span id="hud-mode">Loading</span></div>
+    <div class="hud-item"><span class="hud-label">Field</span><span id="hud-particles">-- PTS</span></div>
     <div class="hud-item"><span class="hud-label">Frame</span><span id="hud-fps">FPS: --</span></div>
     <button type="button" id="stats-btn" class="hud-help-btn focus-action" title="Toggle GPU/perf detail (P)" aria-pressed="false"><span>Stats</span><span class="keycap-inline" aria-hidden="true">P</span></button>
     <button type="button" id="focus-btn" class="hud-help-btn focus-action" title="Toggle focus mode (F)" aria-pressed="false"><span>Focus</span><span class="keycap-inline" aria-hidden="true">F</span></button>
     <button type="button" id="hud-help-btn" class="hud-help-btn" title="Open guide (H)"><span>Guide</span><span class="keycap-inline" aria-hidden="true">H</span></button>
 </div>
 
+<div id="toast" role="status" aria-live="polite"></div>
 <div id="pointer-reticle" aria-hidden="true"></div>
 <div id="gesture-ring" aria-hidden="true"></div>
+
+<!-- Shown while the camera is on: where the hand is, and what it can do -->
+<div id="hand-cursor" aria-hidden="true"><span id="hand-cursor-label"></span></div>
+<ul id="hand-guide" class="glass-panel" aria-label="Hand gestures">
+    <li data-gesture="Pointing_Up"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 12V3.5a1.5 1.5 0 0 1 3 0V10m0 0a1.5 1.5 0 0 1 3 0v1m0-.5a1.5 1.5 0 0 1 3 0V16a5 5 0 0 1-5 5h-1.5a5 5 0 0 1-3.9-1.9L5.4 16a1.4 1.4 0 0 1 2-2L9 15.2V12"/></svg><span><b>Point</b> steer</span></li>
+    <li data-gesture="Open_Palm"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 13V5.5a1.4 1.4 0 0 1 2.8 0V11m0 0V3.4a1.4 1.4 0 0 1 2.8 0V11m0 0V4.6a1.4 1.4 0 0 1 2.8 0V12m0-4a1.4 1.4 0 0 1 2.8 0v7a6 6 0 0 1-6 6h-1.4a6 6 0 0 1-4.7-2.3L4.3 15a1.4 1.4 0 0 1 2.1-1.8L8 14.8V13"/></svg><span><b>Palm</b> zoom</span></li>
+    <li data-gesture="Victory"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.6 12 7.2 4.4a1.45 1.45 0 0 1 2.8-.8l2.1 6.6m0 0 2.1-6.6a1.45 1.45 0 0 1 2.8.8L15 11.6m-2.9-.9a1.4 1.4 0 0 1 2.7.4m0 .3a1.5 1.5 0 0 1 3 0V16a5 5 0 0 1-5 5h-1.4a5 5 0 0 1-4-2l-2.2-3a1.4 1.4 0 0 1 2.1-1.8l1.9 1.4"/></svg><span><b>V sign</b> stir</span></li>
+</ul>
 <button type="button" id="focus-exit" title="Exit focus mode (F)"><span>Exit focus</span><span class="keycap-inline" aria-hidden="true">F</span></button>
 
 <!-- Guide modal -->
 <section id="intro-card" class="glass-panel" aria-labelledby="intro-title" hidden>
-    <p class="intro-eyebrow">Welcome</p>
     <h2 id="intro-title" class="intro-title">Play the field with your hands.</h2>
-    <p class="intro-text">Raise a hand to your webcam to steer the particles with gestures, or simply <span class="pointer-fine">move your mouse</span><span class="pointer-coarse">drag across the screen</span>. Video is processed on this device and never uploaded.</p>
+    <p class="intro-text">Raise a hand to the camera to steer the particles, or just <span class="pointer-fine">move your mouse</span><span class="pointer-coarse">drag across the screen</span>. Video never leaves this device.</p>
     <div class="intro-actions">
         <button type="button" id="intro-camera" class="btn-launch">Enable hand control</button>
         <button type="button" id="intro-dismiss" class="btn-secondary"><span class="pointer-fine">Explore with mouse</span><span class="pointer-coarse">Explore by touch</span></button>
@@ -297,30 +333,34 @@
         <div class="modal-header">
             <div class="modal-eyebrow">Control guide</div>
             <h2 id="guide-title">Shape the field directly.</h2>
-            <p id="guide-description">Pointer input works immediately. Camera gestures are optional and processed locally in your browser.</p>
+            <p id="guide-description"><span class="pointer-fine">The mouse</span><span class="pointer-coarse">Touch</span> works right away. Hand gestures are optional, and the camera picture never leaves your device.</p>
         </div>
 
         <div class="modal-layout">
             <div class="modal-grid" aria-label="Gesture controls">
                 <div class="guide-card">
                     <div class="card-title">Point</div>
-                    <div class="card-desc">Aim with your index finger to pull the particle field toward that position.</div>
+                    <div class="card-desc">Raise a hand and point. The field winds up around the ring that follows your fingertip.</div>
                 </div>
                 <div class="guide-card">
                     <div class="card-title">Open palm</div>
-                    <div class="card-desc">Move your hand nearer or farther from the camera to control viewing distance.</div>
+                    <div class="card-desc">Push an open hand toward the camera to fly in, pull it back to fly out. The view holds still until you move.</div>
                 </div>
                 <div class="guide-card">
-                    <div class="card-title">Victory</div>
-                    <div class="card-desc">Hold Victory and move it horizontally to continuously control turbulence intensity.</div>
+                    <div class="card-title">V sign</div>
+                    <div class="card-desc">Slide two raised fingers right for more turbulence, left for less.</div>
                 </div>
                 <div class="guide-card">
-                    <div class="card-title">Pointer</div>
-                    <div class="card-desc">Move a mouse or single touch across the canvas to create a temporary attractor.</div>
+                    <div class="card-title"><span class="pointer-fine">Mouse</span><span class="pointer-coarse">Touch</span></div>
+                    <div class="card-desc"><span class="pointer-fine">Move the mouse to stir the field. Drag to turn the view, scroll to zoom, and double-click to return to the default distance.</span><span class="pointer-coarse">Drag to stir the field and turn the view. Pinch to zoom, and double-tap to return to the default distance.</span></div>
                 </div>
                 <div class="guide-card">
                     <div class="card-title">Sound</div>
                     <div class="card-desc">Enable your microphone to let bass drive a pulse through the field and treble sharpen its turbulence, live.</div>
+                </div>
+                <div class="guide-card">
+                    <div class="card-title">Private</div>
+                    <div class="card-desc">Camera and sound stay on your device. MediaPipe may send usage figures, never images.</div>
                 </div>
             </div>
 
@@ -329,7 +369,7 @@
                 <div class="shortcut-row">
                     <div class="shortcut-chip"><span class="kbd">H</span><span>Guide</span></div>
                     <div class="shortcut-chip"><span class="kbd">B</span><span>Engineering notes</span></div>
-                    <div class="shortcut-chip"><span class="kbd">R</span><span>Reset sliders</span></div>
+                    <div class="shortcut-chip"><span class="kbd">R</span><span>Reset controls and view</span></div>
                     <div class="shortcut-chip"><span class="kbd">F</span><span>Focus mode</span></div>
                     <div class="shortcut-chip"><span class="kbd">1-6</span><span>Switch topology</span></div>
                     <div class="shortcut-chip"><span class="kbd">P</span><span>Performance stats</span></div>
@@ -338,12 +378,11 @@
                     <div class="shortcut-chip"><span class="kbd">Space</span><span>Pause</span></div>
                     <div class="shortcut-chip"><span class="kbd">Esc</span><span>Close / dismiss</span></div>
                 </div>
-                <p class="modal-privacy">Camera and microphone access are never required. If enabled, hand landmarks and audio frequency bands are both inferred on-device; neither stream is uploaded by this experience. MediaPipe may transmit non-image performance and utilization metrics.</p>
             </div>
         </div>
 
         <div class="modal-footer">
-            <span class="modal-footnote">Reopen anytime with <span class="kbd">H</span></span>
+            <span class="modal-footnote"><span class="pointer-fine">Reopen anytime with <span class="kbd">H</span></span><span class="pointer-coarse">Reopen anytime from the Guide button</span></span>
             <div class="modal-actions">
                 <button type="button" id="modal-continue" class="btn-secondary">Continue without camera</button>
                 <button type="button" id="modal-launch" class="btn-launch">Enable camera</button>
@@ -360,18 +399,22 @@
         <div class="modal-header">
             <div class="modal-eyebrow">Engineering notes</div>
             <h2 id="eng-title">What's actually running under the hood.</h2>
-            <p id="eng-description">No framework, no build step, no server. One static HTML file, several subsystems, tested end to end.</p>
+            <p id="eng-description">No framework, no build step, no server. Native ES modules served as they are, tested end to end.</p>
         </div>
 
         <div class="modal-layout">
             <div class="modal-grid" aria-label="Technical highlights">
                 <div class="guide-card">
                     <div class="card-title">GPU-procedural particles</div>
-                    <div class="card-desc">Every point is positioned inside the vertex shader each frame from a topology function &mdash; there is no CPU simulation and no per-vertex position buffer upload.</div>
+                    <div class="card-desc">Every particle&rsquo;s position, motion, colour and brightness is computed in the vertex shader each frame. There is no position buffer, and nothing is uploaded per frame.</div>
                 </div>
                 <div class="guide-card">
-                    <div class="card-title">Three fused input channels</div>
-                    <div class="card-desc">Pointer, on-device MediaPipe hand-gesture recognition, and live microphone FFT analysis all drive the same shader uniforms through one attractor and turbulence pipeline.</div>
+                    <div class="card-title">Light that bends</div>
+                    <div class="card-desc">The disk, the stars and the nebula pass through one gravitational lens, which raises the far side of the disk over the shadow and draws the photon ring. The side turning toward you is brighter.</div>
+                </div>
+                <div class="guide-card">
+                    <div class="card-title">Hands, measured on photographs</div>
+                    <div class="card-desc">MediaPipe finds the hand in a worker, and the shape of each finger decides the gesture. In photographs of people it was not tuned on, 94&nbsp;% of 960 hands get the right gesture, up from 66&nbsp;%.</div>
                 </div>
                 <div class="guide-card">
                     <div class="card-title">Frame-rate independent by construction</div>
@@ -379,11 +422,11 @@
                 </div>
                 <div class="guide-card">
                     <div class="card-title">Adaptive quality budget</div>
-                    <div class="card-desc">Particle count, pixel ratio, and inference rate are tiered from device memory and core count at boot, then trimmed live from measured frame time &mdash; never fixed for "average" hardware.</div>
+                    <div class="card-desc">Particle count and pixel ratio start from the GPU, memory and core count, then follow the measured frame time. Quality is only given up while that buys frames, and a fast device gets a sharper picture.</div>
                 </div>
                 <div class="guide-card">
-                    <div class="card-title">Zero-allocation hot path</div>
-                    <div class="card-desc">Gesture ranking, temporal state, and audio band analysis write into pre-allocated scratch objects, so the render loop creates no garbage for the collector to pause on.</div>
+                    <div class="card-title">Nothing left lying around</div>
+                    <div class="card-desc">Audio analysis, gesture state and the shader inputs reuse the same objects frame after frame, so there is little for the garbage collector to stop the picture for.</div>
                 </div>
             </div>
 
@@ -391,10 +434,10 @@
                 <div class="modal-side-title">By the numbers</div>
                 <div class="shortcut-row">
                     <div class="shortcut-chip"><span class="kbd" id="eng-stat-particles">&mdash;</span><span>GPU particles</span></div>
-                    <div class="shortcut-chip"><span class="kbd">59</span><span>Playwright e2e tests</span></div>
-                    <div class="shortcut-chip"><span class="kbd">3</span><span>Fused input modalities</span></div>
+                    <div class="shortcut-chip"><span class="kbd">140</span><span>Playwright browser tests</span></div>
+                    <div class="shortcut-chip"><span class="kbd">3</span><span>Ways to play: hand, sound, pointer</span></div>
                     <div class="shortcut-chip"><span class="kbd">0</span><span>Server functions</span></div>
-                    <div class="shortcut-chip"><span class="kbd">0</span><span>Per-frame GC allocations</span></div>
+                    <div class="shortcut-chip"><span class="kbd">0</span><span>Third-party scripts on load</span></div>
                 </div>
                 <p class="modal-privacy">Rendering: WebGL 2 + Three.js, custom GLSL. Vision: MediaPipe Tasks Vision, on-device. Audio: Web Audio API, on-device. Deployment: static file, strict CSP, zero server compute.</p>
 
@@ -412,24 +455,7 @@
 
 <div id="fatal-banner" role="alert" aria-live="assertive"></div>
 
-<script type="importmap">
-{"imports":{
-    "three":"https://cdn.jsdelivr.net/npm/three@0.185.1/build/three.module.js",
-    "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.185.1/examples/jsm/"
-},
-"integrity":{
-    "https://cdn.jsdelivr.net/npm/three@0.185.1/build/three.module.js":"sha384-Ecdwhw2t8c3nTR0hkEDZbwj+5rkKqzJ376RCQN2x1uofujOCuW/EvGg3BQzE7TS6",
-    "https://cdn.jsdelivr.net/npm/three@0.185.1/examples/jsm/controls/OrbitControls.js":"sha384-4rziNxOBZKQ69i+w+f89KJ55TCYquwchVbByQwmaOeIOXdOU2PLDn3kOfXHwIJC9",
-    "https://cdn.jsdelivr.net/npm/three@0.185.1/examples/jsm/postprocessing/EffectComposer.js":"sha384-9Rdp95mYHRj8gGxPz4TqkDaCUh8rd67b7V5slkjz7GA9uNXtykhptQdEPPOocbUn",
-    "https://cdn.jsdelivr.net/npm/three@0.185.1/examples/jsm/postprocessing/RenderPass.js":"sha384-uXlYrFHzQTAiW5xsJFs0kB/Pym7jA0qunZ+aS1V25CJ1MjaKbgNQv5SjoEzNoa4F",
-    "https://cdn.jsdelivr.net/npm/three@0.185.1/examples/jsm/postprocessing/UnrealBloomPass.js":"sha384-HZL+5ILFcHlBFu9mQNWD9y0+a1Soe3WyoO6G350cB6WhhmkttNSftznMx5wP2QWd",
-    "https://cdn.jsdelivr.net/npm/three@0.185.1/examples/jsm/postprocessing/ShaderPass.js":"sha384-0DjIyth2/18aCmCo4x7GEOqSJTu3uNx5ptRg+rlkZ7zs9MlNfUXVEhbUuzVzglaG",
-    "https://cdn.jsdelivr.net/npm/three@0.185.1/examples/jsm/postprocessing/OutputPass.js":"sha384-3IFYrRLOw90S3gt5Xi3JVTJrETpklthjLSmnmeyqxQmh1knUIaGPwbRsk35kgNoW",
-    "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.35/vision_bundle.mjs":"sha384-Ll1OFMb+0geb9fpvYvxFbnpB/UjqBeQ2iVta6EtAGmIW2s0Oed/AhFDe+32PXnKs",
-    "https://unpkg.com/@mediapipe/tasks-vision@0.10.35/vision_bundle.mjs":"sha384-Ll1OFMb+0geb9fpvYvxFbnpB/UjqBeQ2iVta6EtAGmIW2s0Oed/AhFDe+32PXnKs"
-}}
-</script>
-
-<script type="module" src="src/main.js"></script>
+<script type="module" src="src/main.js" id="app-module"></script>
+<script src="src/boot.js"></script>
 </body>
 </html>

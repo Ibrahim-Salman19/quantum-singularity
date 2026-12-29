@@ -12,10 +12,10 @@
 Quantum Singularity renders up to 110,000 particles in WebGL 2 and lets visitors steer them with three input channels that run entirely in the browser:
 
 1. **Pointer**: mouse or touch, raycast onto a camera-facing interaction plane, acting as an attractor.
-2. **Hand gestures**: MediaPipe Tasks Vision (WASM) fused with a hand-written landmark-geometry classifier.
+2. **Hand gestures**: MediaPipe Tasks Vision (WASM, in a worker) finds the hand; a hand-written classifier reads its shape.
 3. **Microphone**: Web Audio FFT split into four bands plus an adaptive onset detector.
 
-It is a static site of native ES modules (`index.html` + `src/`) with an import map and no build step. There is no backend. External requests are limited to pinned CDN modules (Three.js, MediaPipe), the MediaPipe WASM runtime, the gesture model (downloaded once from Google model storage after the visitor grants camera access, then cached) and Google Fonts.
+It is a static site of native ES modules (`index.html` + `src/`) with an import map and no build step. There is no backend. Three.js is vendored and served from the same origin. On load the only external requests are to Google Fonts. After the visitor grants camera access, MediaPipe is loaded from a pinned CDN version (module and WASM runtime) and the gesture model is downloaded once from Google model storage, then cached.
 
 ---
 
@@ -26,61 +26,81 @@ It is a static site of native ES modules (`index.html` + `src/`) with an import 
 | `src/main.js` | Renderer, UI, camera and microphone lifecycles, render loop | no |
 | `src/core/math.js` | `clamp`, `lerp`, frame-rate-independent `approach`, One-Euro filter, seeded LCG | yes |
 | `src/core/device-profile.js` | GPU classification, quality tier, particle/DPR/inference budgets, `?quality=` parsing | yes |
-| `src/gesture/classifier.js` | Landmark geometry scores, MediaPipe category adapter, fusion | yes |
+| `src/core/quality-governor.js` | Frame-time governor: refresh-rate estimate, frame-rate-cap detection, trial raises with back-off | yes |
+| `src/core/shape-morph.js` | Which two shapes are blended, and by how much | yes |
+| `src/core/gaussian.js` | Blur weights that read two texels at a time | yes |
+| `src/core/stage.js` | When the panels wait for the opening, show, and step back when idle | yes |
+| `src/gesture/engine.js` | Downloads the model, runs the recognizer in a worker, falls back to the page | no |
+| `src/gesture/worker.js` | The worker | no |
+| `src/gesture/recognizer.js` | The MediaPipe calls the worker and the page share | yes |
+| `src/gesture/delegate-trial.js` | Whether the CPU or the GPU reads hands faster here | yes |
+| `src/gesture/attention.js` | Covers a resting hand so that the raised one is found | yes |
+| `src/gesture/controls.js` | Hand to screen, smoothing, keeping up with a moving finger, holding a value until the hand moves | yes |
+| `src/gesture/classifier.js` | Which fingers are straight, which gesture that makes, second opinion from MediaPipe | yes |
 | `src/gesture/state-machine.js` | EMA + hysteresis temporal debouncer | yes |
 | `src/audio/dsp.js` | FFT bin mapping, band levels, onset detection | yes |
 | `src/state/share-link.js` | URL-hash scene serialisation and validation | yes |
-| `src/render/shaders/` | Particle and cinematic post-processing GLSL | n/a |
+| `src/render/palettes.js` | Five-stop colour ramps in linear light | yes |
+| `src/render/lorenz.js` | Lorenz orbits integrated into texture data | yes |
+| `src/render/bloom.js` | The glow: bright pass and five blurs, as a composer pass | n/a |
+| `src/render/shaders/` | GLSL: particles, lens, stars, nebula, bloom, final pass | n/a |
+| `src/boot.js` | Notice for a stalled or failed load, outside the module graph | no |
+| `vendor/three-0.185.1/` | The 9 Three.js files the site loads, unmodified | n/a |
 
 ---
 
 ## 3. Procedural particles
 
-The particle geometry has three attributes per particle: `aIndex` (a normalised index, shuffled once with a seeded Fisher-Yates), `aSeed` and `aPolarity` (jet direction). It has no position buffer. The vertex shader computes each position from `nI = aIndex`, the time `t` and the uniforms (`uShape`, `uScale`, `uGravity`, `uJetPower`, `uChaos`, hand attractor, audio).
+The particle geometry has one attribute, `aIndex`: a normalised index, shuffled once with a seeded Fisher-Yates. It has no position buffer. Every other random value is a PCG3D integer hash of `gl_VertexID`. The vertex shader computes each particle from these, the field clock `t`, the orbital phase and the uniforms (`uShapeA`, `uShapeB`, `uMorph`, `uScale`, `uJetPower`, `uChaos`, pointer, audio).
 
-Because every topology maps `nI` monotonically to radius, an ordered buffer would make draw-range trimming clip the outer edge. The shuffle makes trimming thin the field uniformly instead.
+The index sets where a particle sits along its shape, so an ordered buffer would make draw-range trimming clip an edge. The shuffle makes trimming thin the field uniformly instead.
 
-### 3.1 Topologies (s = scale, c = chaos, N = particle count, φ_g = 2.399963 rad, the golden angle)
+The clock and the orbital phase are accumulated on the CPU, frame by frame, at the rate the Time Warp and Spacetime Warp sliders set. Moving a slider changes the rate, not the position.
 
-1. **Singularity accretion**: disk radius `r = s(1.2 + 8 nI^1.5)`, angle `θ = nI·N·φ_g + t·gravity·s / r` (inner orbits turn faster). A sharp mask `|sin(50π nI)|^30` selects jet particles, which are launched along ±y by `aPolarity` and scaled by Jet Energy.
-2. **Quantum lotus**: Fibonacci-sphere placement (`φ = acos(1 − 2nI)`, `θ = nI·N·φ_g`) with a 7-fold superformula-style radial modulation and a time-varying fold of the polar angle.
-3. **4D breathing tesseract**: particles are split into the 16 vertex groups of a hypercube, each perturbed along small 4D loops. They are rotated in the x-w and y-w planes and projected to 3D with perspective factor `2s / (2.5s + w)`.
-4. **Clifford attractor**: a stylised closed form (a perturbed spherical spiral with chaos-scaled 7- and 11-fold harmonics), not an iterated Clifford map.
-5. **Hopf fibration**: each particle lies on a fibre of S³ → S². A point `(cos η·e^{iu}, sin η·e^{iv})` on S³ is projected stereographically into R³; the denominator is clamped to avoid the pole singularity. η breathes slowly.
-6. **Lorenz manifold**: a closed-form parametrisation of the two Lorenz wings (3.2 spiral turns per wing, tilt ≈ 0.51 rad ≈ atan(√(ρ−1)/σ) for σ = 10, ρ = 28). Integrating the ODE per particle per frame is infeasible in a vertex shader.
+### 3.1 Topologies (radii in units of the Scale slider; r, q = random values)
 
-Shapes 2 to 6 are authored much smaller than the disk, so each one's output is multiplied by a fixed framing factor (1.95 to 3.0) that brings its 90th-percentile radius to about 48 units at the default scale. Scaling the output rather than `s` leaves the curl frequencies, and so the geometry, unchanged.
+1. **Singularity accretion**: disk radius `x = 1.24 + 4.1 n^1.5`, angular speed ∝ `x^-1.5` (Kepler). Brightness follows a two-armed logarithmic density wave `cos(2θ + 6.2 ln x − 0.55 t)`, a pattern the gas moves through, so it never winds up. One particle in ten belongs to two helical jets. Gas orbits at up to 0.42 c for the purpose of beaming: light scales with the cube of the Doppler factor.
+2. **Quantum lotus**: five whorls of 5, 7, 9, 11 and 13 petals, each whorl turned by the golden angle (2.39996 rad). Petals trace an outline and veins, and open in a slow wave from the heart. Stamens in the middle; ripples on the water below.
+3. **4D breathing tesseract**: 62 % of particles on the 32 edges, 32 % on the 24 faces as a lattice, 6 % at the 16 vertices. Rotated in the x-w and y-w planes, projected with factor `1 / (3.1 − w)`.
+4. **Clifford attractor**: `x' = sin(a y) + c cos(a x)`, `y' = sin(b x) + d cos(b y)`, iterated seven times from a random start, with a ≈ 1.5, b ≈ −1.8, c ≈ 1.6, d ≈ 0.9 drifting slowly. Depth is a delay embedding from the previous iterate.
+5. **Hopf fibration**: a point `(cos η·e^{i(u+φ)}, sin η·e^{iu})` on S³, with η on four values (four nested tori) and 14 to 32 fibres per torus, turned slowly in S³ and projected stereographically. The denominator is softened by 0.86 to keep the far fibres in frame.
+6. **Lorenz manifold**: the Lorenz system (σ = 10, ρ = 28, β = 8/3) integrated at start-up with fourth-order Runge-Kutta, step 0.006, into 32 orbits of 2,048 samples in a float texture. Particles ride the orbits.
 
-Morphing linearly interpolates between adjacent topologies over 820 ms; the second topology is evaluated only while a morph is in progress. Curl noise (amplitude ∝ chaos, raised by treble), a fixed tilt, a slow spin and the hand attractor (`F ∝ influence·s / (d² + s)`) are applied after the topology.
+A morph goes straight from the shape on screen to the chosen one in 1.7 s. Particles leave at different moments along curved paths; the second shape is evaluated only while a morph is in progress. A choice made in mid-morph finishes the current one in 0.26 s first.
 
-### 3.2 Post-processing
+After the shape: curl noise (amplitude ∝ chaos, raised by treble), the beat wave, a fixed tilt, a slow spin, then the pointer, which is a vortex around the line of sight: `grip = influence · exp(−d² / reach²)`, with a turn of `1.7 · grip` rad and a pull of `0.42 · grip`.
 
-`EffectComposer`: RenderPass → UnrealBloomPass (skipped when bloom ≈ 0) → cinematic ShaderPass (aspect-correct chromatic aberration and vignette; film grain in gamma space, skipped when grain ≈ 0) → OutputPass (sRGB). Composer targets are 8-bit on every tier, because the additive particle shading is authored to saturate at display white; `UnrealBloomPass` keeps its own half-float mip chain. Above 28,000 drawn particles, point size is multiplied by `sqrt(28000 / count)` so that screen coverage, and with it brightness, does not grow with the quality tier.
+### 3.2 Gravitational lens
+
+A thin lens in view space. A source at depth D_s behind the hole at depth D_l with impact parameter b has images at `(b ± sqrt(b² + 4 r_E²)) / 2`, with `r_E² = 4 M D_ls D_l / D_s`. The shadow radius is `3√3 M`. Particles show the first image; about 14 % show the second, which forms the photon ring. Each image carries the light its magnification implies, capped at 2.6. Weak-field deflection is not accurate near the hole, so second images are placed just outside the shadow by hand. The stars and the nebula use the same function.
+
+### 3.3 Sprites and post-processing
+
+Particles are additive, oriented Gaussian streaks in linear light. A sprite drawn larger than its true size, or stretched along its motion, is dimmed by the area it gained, so brightness means density at any zoom, resolution and tier. Above 28,000 drawn particles, width is multiplied by `sqrt(28000 / count)`.
+
+`EffectComposer`: RenderPass → own bloom pass in `src/render/bloom.js` (skipped when bloom ≈ 0; bright pass that levels off for very bright sources, and narrower mip weights) → final ShaderPass: aspect-correct chromatic aberration, vignette, tone mapping on the brightest channel (hue is kept; a quarter of the per-channel curve is mixed in), sRGB encode, film grain and a one-step dither. Composer targets are half-float where supported, 8-bit otherwise.
 
 ---
 
 ## 4. Gesture pipeline
 
-1. **Inference**: `GestureRecognizer.recognizeForVideo` on each new camera frame (`requestVideoFrameCallback`), rate-capped per tier (12-26 Hz, lowered further when frame time is poor). MediaPipe timestamps are kept strictly monotonic.
-2. **Geometry classifier**: joint angles, PIP/DIP straightness, fingertip separation and a palm-normal quality `q ∈ [0, 1]` scored for `Pointing_Up`, `Open_Palm` and `Victory`. Missing or non-finite landmarks are tolerated.
-3. **Fusion**: `wGeom = 0.30 + 0.16q`, `score = wGeom·g + (1 − wGeom)·m`, then:
-   - agreement (g > 0.80 and m > 0.55) raises the score to at least `0.84 + 0.14·min(g, m)`
-   - a very confident model (m > 0.82) raises it to at least `0.74 + 0.22m`
-   - unambiguous geometry on a well-presented palm (g > 0.88, q > 0.75) raises it to at least `0.70 + 0.10g`
-   - a model "None" > 0.70 with g < 0.72 multiplies it by 0.72 (a veto)
-
-   Canned negative labels (fist, thumbs, "I love you") also count as None.
-4. **Temporal state machine**: asymmetric EMA (τ = 45 ms attack, 130 ms release), then:
+1. **Reading**: `GestureRecognizer.recognizeForVideo` in a module worker, on each new camera frame (`requestVideoFrameCallback`), up to 24-30 a second and 15 while no hand is in sight. If the worker cannot start it runs on the page at 10-15 a second. Phones and integrated GPUs start on the CPU, discrete GPUs on the GPU; if a reading takes over 65 ms the other is tried and the faster kept. MediaPipe timestamps are kept strictly monotonic.
+2. **Shape**: each finger's straightness comes from the bend at its middle joint, how far its tip reaches from the wrist, and whether it still runs the way the palm does. A gesture scores `0.6 × worst finger + 0.4 × mean`. `Open_Palm` and `Victory` need a raised hand, `Open_Palm` a palm that is not edge-on and fingers that point up rather than across, `Victory` a thumb that is not out. A fourth finger drawn on top of its neighbour while the thumb is folded is not counted. Missing or non-finite landmarks are tolerated.
+3. **Second opinion**: MediaPipe's own classifier above 0.70 lifts a gesture whose shape scored over 0.30 to 0.80. It cannot veto: its "None" is ignored.
+4. **Resting hand**: a hand that hangs at rest for 300 ms is painted over in the following frames so that the model finds the other one.
+5. **Temporal state machine**: asymmetric EMA (τ = 45 ms attack, 130 ms release), then:
    - activate ≥ 0.64 with a 0.09 lead over the runner-up, held for 85 ms
    - switch ≥ 0.74 and ≥ incumbent + 0.10
    - release after 200 ms below 0.44
 
-   Each sample contributes at most 0.75 × 85 ms toward confirmation, so a gesture always needs two agreeing samples, even at 8 Hz inference or after a stall.
-5. **Mapping**:
-   - `Pointing_Up` raycasts the index fingertip, through an aspect-correct, mirrored NDC mapping, onto the interaction plane as an attractor.
-   - `Open_Palm` maps apparent hand size (image space) to camera distance.
-   - `Victory` maps horizontal hand position to Chaos (0-2).
+   Each sample contributes at most 0.75 × 85 ms toward confirmation, so a gesture always needs two agreeing samples, even at 8 readings a second or after a stall. A confirmed gesture survives 250 ms without a hand.
+6. **Mapping**: the middle 72 % by 50 % of the camera frame covers the whole screen.
+   - `Pointing_Up` raycasts the index fingertip onto the interaction plane as an attractor.
+   - `Open_Palm` changes the camera distance as the hand comes closer or moves away, starting from the current distance.
+   - `Victory` changes Chaos (0-2) as the hand slides sideways, starting from the current value.
    - All mappings go through One-Euro filters and frame-rate-independent easing.
+
+Measured on photographs of 2,333 people the limits were not set on (HaGRID sample, CC BY-SA 4.0), 94 % of 960 gesturing hands get the right gesture, counting those the tracker does not find (98 % of those it finds), and some gesture is seen in 1.0 % of 1,663 hands making another shape. Method and limits: VALIDATION.md.
 
 ---
 
@@ -92,10 +112,10 @@ Morphing linearly interpolates between adjacent topologies over 820 ms; the seco
 | :--- | :--- | :--- |
 | Sub-bass | 20-80 Hz | bass level (55 % weight) |
 | Mid-bass | 80-250 Hz | bass level (45 % weight) |
-| Mids | 250-2000 Hz | hue rotation |
+| Mids | 250-2000 Hz | shift toward the hot end of the colour ramp |
 | Treble | 2-8 kHz | curl-turbulence amplitude, particle energy |
 
-Bass also swells the field radially. **Onset**: a pulse fires when `bass > 1.4 × slowAverage + 0.05`, with a 140 ms cooldown. The pulse flashes particle energy and bloom and then decays. Because the threshold follows the signal's own running average, beat detection works at any loudness without calibration. Bin boundaries are computed once per stream from the sample rate.
+Bass also swells the field radially. **Onset**: a pulse fires when `bass > 1.4 × slowAverage + 0.05`, with a 340 ms cooldown, which keeps flashes to three in any second (WCAG 2.3.1). The pulse sends a bright wave outward through the shape, lifts particle light and bloom, and then decays; under `prefers-reduced-motion` it is not shown. Because the threshold follows the signal's own running average, beat detection works at any loudness without calibration. Bin boundaries are computed once per stream from the sample rate.
 
 ---
 
@@ -103,21 +123,21 @@ Bass also swells the field radially. **Onset**: a pulse fires when `bass > 1.4 �
 
 `classifyGPU` reads `WEBGL_debug_renderer_info` and sorts the renderer into software (SwiftShader, llvmpipe, Microsoft Basic Render Driver), discrete, integrated or unknown. `pickTier` combines that with `deviceMemory`, `hardwareConcurrency`, `saveData` and the device class:
 
-| Tier | Desktop particles | Mobile particles | DPR cap (desktop) | Inference cap |
-| :--- | ---: | ---: | ---: | ---: |
-| minimal | 28,000 | 18,000 | 1.0 | 12 Hz |
-| low | 48,000 | 30,000 | 1.25 | 18 Hz |
-| medium | 82,000 | 52,000 | 1.75 | 26 Hz |
-| high | 110,000 | 52,000 | 2.0 | 26 Hz |
+| Tier | Desktop particles | Mobile particles | Planned DPR (desktop / mobile) | Sharpest DPR (desktop / mobile) | Camera readings |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| minimal | 28,000 | 18,000 | 1.0 | 1.25 | 24 /s |
+| low | 48,000 | 30,000 | 1.25 / 1.15 | 1.6 / 1.75 | 30 /s |
+| medium | 82,000 | 52,000 | 1.75 / 1.6 | 2.0 | 30 /s |
+| high | 110,000 | 52,000 | 2.0 / 1.6 | 2.0 | 30 /s |
 
-At runtime a governor moves the pixel ratio and draw range toward the target frame rate (58 FPS on desktop, 50 on mobile and the minimal tier), with a dead zone and cooldown so it does not oscillate. `?quality=minimal|low|medium|high` (aliases: `ultra`, `potato`) pins a tier and disables the governor.
+At runtime a governor moves the pixel ratio and draw range toward the target frame rate (58 FPS on desktop, 50 on mobile and the minimal tier), with a dead zone and cooldown. The refresh rate is estimated from the 10th percentile of frame times. If the lowest quality is less than 1.15 times faster than the highest, something other than resolution limits the rate and full quality is restored. A device that holds its full frame rate at the planned resolution goes on to the sharper one, and gives that up first when it slows down. A raise that makes the frame rate fall is undone, and the wait before the next attempt doubles. `?quality=minimal|low|medium|high` (aliases: `ultra`, `potato`) pins a tier and disables the governor.
 
 ---
 
 ## 7. Security and privacy
 
 - **CSP**: `script-src 'self' 'sha256-…' 'wasm-unsafe-eval' blob:` plus the two CDN origins. There is no `'unsafe-inline'`; the only inline script, the import map, is allowed by its hash, which the static audit recomputes. A browser test boots the app under the exact production headers and fails on any CSP violation.
-- **SRI**: every import-map module (Three.js core, 6 addons, both MediaPipe mirrors) carries a `sha384` integrity hash. The MediaPipe WASM files and the model are fetched by MediaPipe's own loader; the model is validated by file signature and size, then cached in CacheStorage with poison eviction.
+- **SRI**: every library module (all 9 vendored Three.js files, both MediaPipe mirrors) carries a `sha384` integrity hash. The MediaPipe WASM files and the model are fetched by MediaPipe's own loader; the model is validated by file signature and size, then cached in CacheStorage with poison eviction.
 - **Other headers**: HSTS, `nosniff`, `X-Frame-Options: DENY`, COOP same-origin, and a Permissions-Policy limiting camera and microphone to this origin.
 - **Privacy**: camera and microphone are requested only on click (the camera before the model downloads). Streams stop when the tab is hidden and resume only if they were on. The app itself sets no cookies and runs no analytics; the in-app privacy note discloses that the MediaPipe library may send non-image usage metrics.
 
@@ -125,9 +145,9 @@ At runtime a governor moves the pixel ratio and draw range toward the target fra
 
 ## 8. Testing
 
-- **Static audit** (`scripts/static_audit.js`, 11 checks): module entry points, JS syntax, the module graph (relative imports resolve to real exports), unique DOM IDs, `getElementById` targets, SRI coverage, topology binding consistency, the deploy set (no referenced file excluded by `.vercelignore`), header presence, the strict-CSP hash, and PWA assets.
-- **Unit** (`node --test`, 137 tests): every pure module. Coverage thresholds are enforced in CI (currently 99.8 % lines, 94.6 % branches, 100 % functions).
-- **Browser** (Playwright, 91 tests, headless Chromium with SwiftShader): gesture recognition on synthetic 21-landmark poses, the camera pipeline with a fake device, shader compilation, accessibility and focus traps, topology bindings, share links, tab-hide teardown, first-run onboarding, the production CSP, and an exposure check that renders the 110K-particle tier and fails on a white-out.
+- **Static audit** (`scripts/static_audit.js`, 13 checks): module entry points, JS syntax, the module graph (relative imports resolve to real exports), unique DOM IDs, `getElementById` targets, library integrity (vendored files against their hashes and the npm release), the compact-layout breakpoint, topology binding consistency, test wiring (every spec file runs in CI, documented counts agree), the deploy set (no referenced file excluded by `.vercelignore`), header presence, the strict-CSP hash, and PWA assets.
+- **Unit** (`node --test`, 243 tests): every pure module. Coverage thresholds are enforced in CI (currently 100 % lines, 96.7 % branches, 100 % functions).
+- **Browser** (Playwright, 140 tests, headless Chromium with SwiftShader): gesture recognition on synthetic 21-landmark poses, the camera pipeline with a fake device, shader compilation, accessibility and focus traps, topology bindings, share links, zoom, pause and saved pictures, layout from phone to desktop, stalled and failed downloads, tab-hide teardown, first-run onboarding, the production CSP, and picture checks at the 110K-particle tier: no shape washes out or goes grey, the black hole has a dark shadow, a lensed arc and a brighter approaching side, the pointer moves the field, and the shapes fit on a phone.
 
 ```bash
 npm ci && npx playwright install chromium

@@ -33,8 +33,9 @@ describe('geometry classifier', () => {
         assert.ok(s.Victory < 0.60);
     });
 
-    test('two fingers held together score lower than a spread V', () => {
-        assert.ok(geom(POSES.twoTogether()).Victory < geom(POSES.victory()).Victory);
+    // On photographs, half of the people asked for two raised fingers hold them together.
+    test('two fingers held together count as a V as well', () => {
+        assert.ok(geom(POSES.twoTogether()).Victory > 0.9);
     });
 
     test('open palm and victory are separated by a comfortable margin', () => {
@@ -43,10 +44,72 @@ describe('geometry classifier', () => {
         assert.ok(vic.Victory - vic.Open_Palm > 0.15);
     });
 
-    test('a horizontal point scores lower than a raised point', () => {
-        const up = geom(makeHand({ thumb: 0.75, index: 0, middle: 1, ring: 1, pinky: 1 }));
-        const side = geom(makeHand({ thumb: 0.75, index: 0, middle: 1, ring: 1, pinky: 1, tilt: Math.PI / 2 }));
-        assert.ok(side.Pointing_Up < up.Pointing_Up);
+    // Reaching the left or right of the screen turns the whole hand. This used to cost a
+    // sideways finger its score, which made the sides of the screen hard to reach.
+    test('pointing sideways is as good as pointing up; pointing down is not a command', () => {
+        const point = { thumb: 0.75, index: 0, middle: 1, ring: 1, pinky: 1 };
+        const up = geom(makeHand(point)).Pointing_Up;
+        for (const tilt of [Math.PI / 2, -Math.PI / 2]) {
+            assert.ok(Math.abs(geom(makeHand({ ...point, tilt })).Pointing_Up - up) < 0.02);
+        }
+        assert.ok(geom(makeHand({ ...point, tilt: Math.PI })).Pointing_Up < 0.05);
+    });
+
+    // Landmarks have y growing downwards. The classifier once assumed the opposite, and
+    // so did these fixtures: raising the finger cost points and nothing here noticed.
+    test('REGRESSION: a hand hanging at rest is not an open palm', () => {
+        const open = { spread: 0.55 };
+        assert.ok(geom(makeHand(open)).Open_Palm > 0.9);
+        assert.equal(geom(makeHand(open)).raised, 1);
+        assert.equal(geom(makeHand({ ...open, tilt: Math.PI })).Open_Palm, 0);
+        assert.equal(geom(makeHand({ ...open, tilt: Math.PI })).raised, 0);
+    });
+
+    test('REGRESSION: a hand around a phone or against a cheek is not a palm, a tilted palm is', () => {
+        const open = { thumb: 0, index: 0, middle: 0, ring: 0, pinky: 0, spread: 0.3 };
+        const across = geom(makeHand({ ...open, tilt: 62 * Math.PI / 180 }));
+        const tilted = geom(makeHand({ ...open, tilt: 35 * Math.PI / 180 }));
+        assert.ok(across.Open_Palm < GESTURE_THRESHOLDS.GESTURE_HOLD, `across ${across.Open_Palm}`);
+        assert.ok(tilted.Open_Palm > 0.9, `tilted ${tilted.Open_Palm}`);
+    });
+
+    test('REGRESSION: a thumb seen to be out rules out a V, whatever depth the model gives it', () => {
+        const pose = { index: 0, middle: 0, ring: 1, pinky: 1, spread: 1 };
+        const seen = makeHand({ ...pose, thumb: 0 }).normalized, guessed = makeHand({ ...pose, thumb: 0.8 }).world;
+        const { Victory } = geometryGestureScores(seen, guessed);
+        assert.ok(Victory < GESTURE_THRESHOLDS.GESTURE_HOLD, `V ${Victory}`);
+    });
+
+    test('REGRESSION: three fingers drawn as four, the extra one on its neighbour, are not a palm', () => {
+        const pose = { index: 0, middle: 0, ring: 0, pinky: 0, spread: 0.55 };
+        const palmOf = (hand) => geometryGestureScores(hand.normalized, hand.world).Open_Palm;
+        const drawnOver = (hand) => {
+            const n = hand.normalized;
+            n[20] = { ...n[16], x: n[16].x + 0.01, y: n[16].y + 0.03 };
+            return hand;
+        };
+        const folded = { ...pose, thumb: 1 };
+        assert.ok(palmOf(drawnOver(makeHand(folded))) < GESTURE_THRESHOLDS.GESTURE_HOLD, 'three read as a palm');
+        assert.ok(palmOf(makeHand(folded)) > 0.9, 'a palm with the thumb tucked in was lost');
+        assert.ok(palmOf(drawnOver(makeHand({ ...pose, thumb: 0 }))) > 0.8, 'a palm with the fingers together was lost');
+    });
+
+    test('three raised fingers are neither a palm nor a V', () => {
+        const three = geom(makeHand({ thumb: 1, index: 0, middle: 0, ring: 0, pinky: 1, spread: 0.55 }));
+        const withThumb = geom(makeHand({ thumb: 0, index: 0, middle: 0, ring: 1, pinky: 1, spread: 1 }));
+        for (const s of [three, withThumb]) {
+            for (const name of GESTURE_NAMES) assert.ok(s[name] < GESTURE_THRESHOLDS.GESTURE_ACTIVATE, `${name} ${s[name]}`);
+        }
+    });
+
+    // MediaPipe divides x by the frame's width and y by its height, so on a 16:9 frame a
+    // tilted hand arrives squashed.
+    test('scores do not depend on the shape of the camera frame', () => {
+        const hand = makeHand({ thumb: 0.75, index: 0, middle: 1, ring: 1, pinky: 1, tilt: 0.7 });
+        const square = geometryGestureScores(hand.normalized, hand.world, 1);
+        const wide = geometryGestureScores(
+            hand.normalized.map((p) => ({ x: p.x / (16 / 9), y: p.y, z: p.z / (16 / 9) })), hand.world, 16 / 9);
+        for (const key of Object.keys(square)) assert.ok(Math.abs(square[key] - wide[key]) < 1e-9, key);
     });
 
     test('shape scores are scale invariant (near vs far hand)', () => {
@@ -61,16 +124,20 @@ describe('geometry classifier', () => {
         for (let i = 1; i < values.length; i++) assert.ok(values[i] > values[i - 1]);
     });
 
-    test('palm-normal quality drops for an edge-on hand', () => {
-        const faceOn = geom(makeHand({ spread: 0.55 }));
-        const edgeOn = geom(makeHand({ spread: 0.55, roll: Math.PI / 2 }));
-        assert.ok(edgeOn.quality < faceOn.quality);
+    test('turning or tipping the hand hardly changes its size, so it does not zoom', () => {
+        const size = (o) => geom(makeHand({ spread: 0.55, ...o })).handScale;
+        for (const turned of [{ roll: 0.7 }, { roll: -0.7 }, { roll: 1.2 }, { tilt: 0.6 }]) {
+            assert.ok(Math.abs(Math.log(size(turned) / size({}))) < 0.13, JSON.stringify(turned));
+        }
+    });
+
+    test('an open hand seen edge-on is not a palm', () => {
+        assert.ok(geom(makeHand({ spread: 0.55, roll: Math.PI / 2 })).Open_Palm < 0.1);
     });
 
     test('works from normalized landmarks alone (no world landmarks)', () => {
         const s = geometryGestureScores(POSES.openPalm().normalized, undefined);
-        assert.ok(s.Open_Palm > s.Pointing_Up);
-        assert.equal(s.quality, 1);
+        assert.ok(s.Open_Palm > 0.8 && s.Open_Palm > s.Pointing_Up);
     });
 
     test('malformed input never throws or yields NaN', () => {
@@ -105,9 +172,9 @@ describe('MediaPipe score adapter', () => {
         assert.equal(ml.Pointing_Up, 0);
     });
 
-    test('non-actionable canned labels feed the None veto', () => {
-        assert.ok(mediaPipeGestureScores([{ categoryName: 'Closed_Fist', score: 0.93 }]).None > 0.9);
-        assert.ok(mediaPipeGestureScores([{ categoryName: 'Thumb_Up', score: 0.8 }]).None > 0.7);
+    test('labels that are not ours are dropped', () => {
+        const ml = mediaPipeGestureScores([{ categoryName: 'Closed_Fist', score: 0.93 }, { categoryName: 'None', score: 0.9 }]);
+        assert.deepEqual({ ...ml }, { Pointing_Up: 0, Open_Palm: 0, Victory: 0 });
     });
 
     test('prototype keys cannot pollute the score map', () => {
@@ -117,87 +184,69 @@ describe('MediaPipe score adapter', () => {
             { categoryName: 'Victory', score: 0.7 }
         ]);
         assert.equal(ml.Victory, 0.7);
-        assert.deepEqual(Object.keys(ml).sort(), ['None', 'Open_Palm', 'Pointing_Up', 'Victory']);
+        assert.deepEqual(Object.keys(ml).sort(), ['Open_Palm', 'Pointing_Up', 'Victory']);
     });
 
     test('clears state between calls and tolerates junk input', () => {
         mediaPipeGestureScores([{ categoryName: 'Victory', score: 0.9 }]);
         const ml = mediaPipeGestureScores(undefined);
-        assert.deepEqual({ ...ml }, { Pointing_Up: 0, Open_Palm: 0, Victory: 0, None: 0 });
+        assert.deepEqual({ ...ml }, { Pointing_Up: 0, Open_Palm: 0, Victory: 0 });
         assert.doesNotThrow(() => mediaPipeGestureScores([null, {}, { categoryName: 'Victory', score: NaN }]));
     });
 });
 
 describe('fusion', () => {
-    test('a confident classifier survives mediocre geometry', () => {
+    const NO_OPINION = { Pointing_Up: 0, Open_Palm: 0, Victory: 0 };
+
+    test('a clear shape needs no agreement: the trained classifier answers None for most real poses', () => {
+        const fused = fuseGestureScores({ Pointing_Up: 0.9, Open_Palm: 0.1, Victory: 0.1 }, NO_OPINION);
+        assert.equal(fused.Pointing_Up, 0.9);
+    });
+
+    test('a confident trained classifier lifts a shape that is half there', () => {
         const fused = fuseGestureScores(
             { Pointing_Up: 0.45, Open_Palm: 0.2, Victory: 0.2 },
-            { Pointing_Up: 0.96, Open_Palm: 0.01, Victory: 0.01, None: 0.02 },
-            0.5
+            { Pointing_Up: 0.96, Open_Palm: 0.01, Victory: 0.01 }
         );
         assert.ok(fused.Pointing_Up > GESTURE_THRESHOLDS.GESTURE_ACTIVATE);
     });
 
-    test('an explicit None suppresses weak geometry', () => {
-        const fused = fuseGestureScores(
-            { Pointing_Up: 0.60, Open_Palm: 0.2, Victory: 0.2 },
-            { Pointing_Up: 0.05, Open_Palm: 0.02, Victory: 0.02, None: 0.95 },
-            1
-        );
-        assert.ok(fused.Pointing_Up < 0.5);
+    test('a palm lifted that way is clear enough to start', () => {
+        const fused = fuseGestureScores({ ...NO_OPINION, Open_Palm: 0.45 }, { ...NO_OPINION, Open_Palm: 0.96 });
+        assert.ok(fused.Open_Palm >= GESTURE_THRESHOLDS.PALM_CLEAR);
     });
 
-    test('agreement between geometry and classifier is boosted', () => {
-        const fused = fuseGestureScores(
-            { Pointing_Up: 0.90, Open_Palm: 0.1, Victory: 0.1 },
-            { Pointing_Up: 0.92, Open_Palm: 0.02, Victory: 0.02, None: 0.04 },
-            1
-        );
-        assert.ok(fused.Pointing_Up > 0.90);
-    });
-
-    test('unambiguous geometry can activate on its own when the palm is face-on', () => {
-        const ml = { Pointing_Up: 0, Open_Palm: 0, Victory: 0, None: 0 };
-        const fused = fuseGestureScores({ Pointing_Up: 0.95, Open_Palm: 0, Victory: 0 }, ml, 1);
-        assert.ok(fused.Pointing_Up >= GESTURE_THRESHOLDS.GESTURE_ACTIVATE);
-    });
-
-    test('geometry influence shrinks for an edge-on palm', () => {
-        const ml = { Pointing_Up: 0.3, Open_Palm: 0, Victory: 0, None: 0 };
-        const g = { Pointing_Up: 0.7, Open_Palm: 0, Victory: 0 };
-        const faceOn = fuseGestureScores(g, ml, 1).Pointing_Up;
-        const edgeOn = fuseGestureScores(g, ml, 0).Pointing_Up;
-        assert.ok(edgeOn < faceOn);
+    test('it cannot invent a gesture the shape contradicts, nor lift one it doubts', () => {
+        assert.equal(fuseGestureScores({ ...NO_OPINION, Victory: 0.1 }, { ...NO_OPINION, Victory: 0.99 }).Victory, 0.1);
+        assert.equal(fuseGestureScores({ ...NO_OPINION, Victory: 0.5 }, { ...NO_OPINION, Victory: 0.6 }).Victory, 0.5);
     });
 
     test('outputs stay in [0, 1] for any input', () => {
-        const fused = fuseGestureScores({ Pointing_Up: 9, Open_Palm: -9, Victory: NaN }, {}, 5);
-        for (const name of GESTURE_NAMES) assert.ok(fused[name] >= 0 && fused[name] <= 1);
+        for (const [g, ml] of [[{ Pointing_Up: 9, Open_Palm: -9, Victory: NaN }, {}], [null, null]]) {
+            const fused = fuseGestureScores(g, ml);
+            for (const name of GESTURE_NAMES) assert.ok(fused[name] >= 0 && fused[name] <= 1);
+        }
     });
 });
 
 describe('end to end: synthetic hand -> stable gesture', () => {
     for (const [pose, expected] of [['openPalm', 'Open_Palm'], ['point', 'Pointing_Up'], ['victory', 'Victory']]) {
-        test(`${pose} held for 300 ms with an agreeing classifier activates ${expected}`, () => {
-            const sm = createGestureStateMachine();
+        test(`${pose} held for 300 ms activates ${expected}, with or without the trained classifier`, () => {
             const hand = POSES[pose]();
-            const ml = mediaPipeGestureScores([{ categoryName: expected, score: 0.8 }]);
-            let out;
-            for (let t = 1; t <= 300; t += 40) {
-                const g = geometryGestureScores(hand.normalized, hand.world);
-                out = sm.update(fuseGestureScores(g, ml, g.quality), t);
+            for (const categories of [[{ categoryName: expected, score: 0.8 }], [{ categoryName: 'None', score: 0.9 }]]) {
+                const sm = createGestureStateMachine();
+                let out;
+                for (let t = 1; t <= 300; t += 40) out = sm.update(fuseGestureScores(geom(hand), mediaPipeGestureScores(categories)), t);
+                assert.equal(out.gesture, expected);
             }
-            assert.equal(out.gesture, expected);
         });
     }
 
-    test('a fist with a Closed_Fist label never activates anything', () => {
+    test('a fist never activates anything', () => {
         const sm = createGestureStateMachine();
         const hand = POSES.fist();
-        const ml = mediaPipeGestureScores([{ categoryName: 'Closed_Fist', score: 0.9 }]);
         for (let t = 1; t <= 1000; t += 40) {
-            const g = geometryGestureScores(hand.normalized, hand.world);
-            assert.equal(sm.update(fuseGestureScores(g, ml, g.quality), t).gesture, null);
+            assert.equal(sm.update(fuseGestureScores(geom(hand), mediaPipeGestureScores([])), t).gesture, null);
         }
     });
 });
@@ -216,6 +265,18 @@ describe('temporal state machine', () => {
 
     test('a sustained confident score activates', () => {
         assert.equal(feed(POINT, 400).gesture, 'Pointing_Up');
+    });
+
+    test('REGRESSION: a blurred hand that only nearly looks like a palm never starts one', () => {
+        assert.equal(feed({ ...NONE, Open_Palm: 0.78 }, 2000).gesture, null);
+        assert.equal(feed({ ...NONE, Open_Palm: 0.90 }, 400).gesture, 'Open_Palm');
+    });
+
+    test('nor does it take over from another gesture, but a palm already held is kept', () => {
+        feed({ ...NONE, Victory: 0.95 }, 400);
+        assert.equal(feed({ ...NONE, Victory: 0.60, Open_Palm: 0.78 }, 1000).gesture, 'Victory');
+        assert.equal(feed({ ...NONE, Victory: 0.60, Open_Palm: 0.95 }, 400).gesture, 'Open_Palm');
+        assert.equal(feed({ ...NONE, Open_Palm: 0.60 }, 1000).gesture, 'Open_Palm');
     });
 
     test('a single-frame spike does not activate', () => {
@@ -313,6 +374,7 @@ describe('temporal state machine', () => {
         const th = GESTURE_THRESHOLDS;
         assert.ok(th.GESTURE_HOLD < th.GESTURE_ACTIVATE);
         assert.ok(th.GESTURE_ACTIVATE < th.GESTURE_SWITCH);
+        assert.ok(th.GESTURE_SWITCH < th.PALM_CLEAR);
         assert.ok(th.GESTURE_CONFIRM_SEC < th.GESTURE_RELEASE_SEC);
         assert.ok(Object.isFrozen(th));
     });

@@ -15,33 +15,36 @@ Quantum Singularity is an interactive computational-art piece and an engineering
 
 ## Core Technical Highlights
 
-- **Procedural GPU particles**: the particle field has no position buffer. The vertex shader derives each position from a shuffled per-particle index (`aIndex`), a seed and a jet polarity, across 6 topologies with smooth morphing.
+- **Procedural GPU particles**: the particle field has no position buffer. The vertex shader derives each position from a shuffled per-particle index (`aIndex`) and an integer hash of the vertex number, across 6 topologies that morph directly into one another.
+- **HDR light**: half-float linear rendering, sprites that conserve their light at any size, and a tone map that keeps hue in dense regions.
+- **Gravitational lens**: one thin-lens model bends the disk, the stars and the nebula, giving the raised far side of the disk and the photon ring.
 - **Seeded Fisher-Yates index shuffle**: decorrelates buffer order from spatial position, so trimming the draw range under load thins the field uniformly instead of clipping its outer edge.
-- **Gesture fusion**: MediaPipe's gesture classifier is blended with an orientation-invariant landmark-geometry classifier. Geometry weight is 0.30-0.46 depending on palm-normal quality, with agreement boosts and a "None" veto.
-- **Time-based gesture state machine**: EMA smoothing (45 ms attack, 130 ms release) plus activate/switch/hold/release hysteresis expressed in seconds, so behaviour is identical at 30 and 144 Hz. Each sample's confirm contribution is capped, so confirmation needs at least two agreeing samples even at 8 Hz inference.
-- **4-band audio DSP**: sub-bass 20-80 Hz, mid-bass 80-250 Hz, mids 250-2000 Hz, treble 2-8 kHz, with an adaptive onset detector (bass > 1.4 × running average + 0.05, 140 ms cooldown).
-- **Adaptive quality**: device and GPU classification (software, integrated, discrete) picks a tier at boot; pixel ratio and particle count then follow measured frame time. `?quality=minimal|low|medium|high` pins a tier.
-- **Privacy**: camera and microphone are opt-in and processed locally. No analytics or cookies. Three.js and MediaPipe load from pinned CDN versions with SRI; the gesture model is fetched once from Google model storage and cached.
+- **Hand control**: MediaPipe finds 21 landmarks in a worker; a hand-written classifier reads which fingers are straight and decides, and MediaPipe's own classifier can only add a gesture the shape half supports. On photographs of people it was not tuned on, 94 % of 960 gesturing hands get the right gesture, counting those the tracker does not find. Palm and V take hold of the current zoom and turbulence and change them only as the hand moves.
+- **Time-based gesture state machine**: EMA smoothing (45 ms attack, 130 ms release) plus activate/switch/hold/release hysteresis expressed in seconds, so behaviour is identical at 30 and 144 Hz. Each sample's confirm contribution is capped, so confirmation needs at least two agreeing samples even at 8 readings a second.
+- **4-band audio DSP**: sub-bass 20-80 Hz, mid-bass 80-250 Hz, mids 250-2000 Hz, treble 2-8 kHz, with an adaptive onset detector (bass > 1.4 × running average + 0.05, 340 ms cooldown so that beats flash at most three times a second).
+- **Adaptive quality**: device and GPU classification (software, integrated, discrete) picks a tier at boot; pixel ratio and particle count then follow measured frame time, quality is restored when lowering it does not help (for example under a 30 FPS cap), and a device that holds full frame rate gets a sharper picture than its tier planned. `?quality=minimal|low|medium|high` pins a tier.
+- **Privacy**: camera and microphone are opt-in and processed locally. No analytics or cookies. Three.js is served from the site itself. MediaPipe (pinned CDN version, SRI on its module) and the gesture model (Google model storage, cached) are fetched only after the camera is enabled. Google Fonts is the only third party contacted on load.
 
 ## Topologies
 
-1. **Singularity accretion**: golden-angle disk with radius-dependent rotation and bipolar jets.
-2. **Quantum lotus**: Fibonacci-sphere lattice with a 7-fold petal modulation that slowly folds and unfolds.
-3. **4D tesseract**: the 16 vertices of a hypercube, rotated in two 4D planes and perspective-projected to 3D.
-4. **Clifford attractor**: a stylised closed-form attractor shell (a perturbed spherical spiral, not an iterated map) whose harmonics scale with the Chaos control.
-5. **Hopf fibration**: fibres of S³ → S², stereographically projected into nested, linked circles.
-6. **Lorenz manifold**: a closed-form parametrisation of the two Lorenz-attractor wings (not a numerical integration).
+1. **Singularity accretion**: a black hole with a thin Keplerian disk, a two-armed density wave, helical jets, Doppler beaming and gravitational lensing.
+2. **Quantum lotus**: five whorls of petals, each turned from the last by the golden angle, opening and closing over rippling water.
+3. **4D tesseract**: the 32 edges, 24 faces and 16 vertices of a hypercube, rotated in two 4D planes and perspective-projected to 3D.
+4. **Clifford attractor**: the strange attractor itself; every particle iterates the map seven times per frame while the coefficients drift.
+5. **Hopf fibration**: linked circles of S³ → S² on four nested tori, stereographically projected.
+6. **Lorenz manifold**: 32 orbits of the Lorenz system, integrated once at start-up with fourth-order Runge-Kutta and ridden by the particles.
 
 ## Keyboard Controls
 
 - `1`-`6`: switch topology
 - `H`: guide · `B`: build notes · `P`: performance stats (GPU time, draw calls)
-- `F`: focus mode · `C`: copy share link · `R`: reset controls · `Space`: pause · `Esc`: close panel
+- `F`: focus mode · `C`: copy share link · `S`: save a PNG · `R`: reset controls and view · `Space`: pause · `Esc`: close panel
+- Drag to turn, scroll or pinch to zoom, double-click for the default distance
 
 ## Technology Stack
 
-- **Graphics**: Three.js 0.185.1 (SRI-pinned), WebGL 2, custom GLSL shaders, bloom and a cinematic post pass.
+- **Graphics**: Three.js 0.185.1 (vendored, SRI-pinned), WebGL 2, custom GLSL shaders, bloom and a cinematic post pass.
 - **Machine learning**: MediaPipe Tasks Vision 0.10.35 (WASM, on-device).
 - **Audio**: Web Audio API AnalyserNode.
-- **Testing**: 137 Node unit tests (≈99.8 % line coverage of logic modules), 91 Playwright browser tests, 11-check static audit, all gated in GitHub Actions.
+- **Testing**: 243 Node unit tests (100 % line coverage of logic modules), 140 Playwright browser tests, 13-check static audit, all gated in GitHub Actions.
 - **Delivery**: static files on Vercel, strict CSP (no `'unsafe-inline'` script), HSTS, same-origin camera/microphone policy.
