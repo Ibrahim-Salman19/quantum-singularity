@@ -12,7 +12,7 @@ Every number in this report was produced by the commands shown. Performance figu
 | Layer | Command | Result |
 | :--- | :--- | :--- |
 | Static audit | `npm run test:static` | 13 / 13 checks pass |
-| Unit | `npm run test:unit` | 240 / 240 pass; 100 % lines, 96.67 % branches, 100 % functions |
+| Unit | `npm run test:unit` | 243 / 243 pass; 100 % lines, 96.69 % branches, 100 % functions |
 | Browser | `npm run test:e2e` | 140 / 140 pass |
 
 CI (`.github/workflows/ci.yml`) runs the audit and the unit layer in parallel. Both gate two browser jobs: `test:fast` (logic, DOM, layout, loading, onboarding) and `test:gpu` (WebGL, controls, camera, audio, CSP, exposure). Together the jobs cover all 20 spec files, and the audit fails if a new one is left out.
@@ -63,7 +63,7 @@ CI (`.github/workflows/ci.yml`) runs the audit and the unit layer in parallel. B
 | `render/lorenz.js` | 100.00 | 100.00 | 100.00 |
 | `render/palettes.js` | 100.00 | 100.00 | 100.00 |
 | `state/share-link.js` | 100.00 | 100.00 | 100.00 |
-| **All logic modules** | **100.00** | **96.67** | **100.00** |
+| **All logic modules** | **100.00** | **96.69** | **100.00** |
 
 Unit coverage measures the DOM-free modules. `src/main.js` (renderer, UI and device lifecycles), `gesture/engine.js` and its worker, and the GLSL are exercised by the browser layer instead.
 
@@ -117,25 +117,25 @@ The seven new tests are the onboarding and CSP specs.
 
 Synthetic hands agree with whoever drew them, so the classifier was also measured on photographs: the [HaGRID 30k sample](https://huggingface.co/datasets/cj-mills/hagrid-sample-30k-384p) (CC BY-SA 4.0), run through the same MediaPipe model the site loads. The limits in `classifier.js` were set on some of its photographs and the result measured on others. The photographs are not in this repository, and this is not part of CI.
 
-The test below is the last and strictest: 2,880 photographs of 2,333 people, none of whom is in any photograph used before, evaluated once after the classifier was finished.
+The test below is the last and strictest: 2,880 photographs of 2,333 people, none of whom is in any photograph used before, evaluated once after the classifier was finished. The rule for a clear palm described under Raising a hand was added later; without it the figures were 93.6 % and 1.1 %.
 
 | Photographs of new people, 160 hands each | Before | Now |
 | :--- | ---: | ---: |
 | Point | 91 % | 94 % |
 | Open palm, fingers apart | 93 % | 98 % |
-| Open palm, fingers together | 79 % | 96 % |
+| Open palm, fingers together | 79 % | 95 % |
 | Open palm, back of the hand | 32 % | 90 % |
 | V sign | 86 % | 89 % |
 | V sign, back of the hand | 13 % | 96 % |
-| **Right gesture, all 960 hands** | **65.6 %** | **93.6 %** |
-| Right gesture, only the hands MediaPipe finds | 69.6 % of 905 | 98.1 % of 916 |
-| Some gesture seen in another hand shape (lower is better) | 1.5 % of 1,637 | 1.1 % of 1,663 |
+| **Right gesture, all 960 hands** | **65.6 %** | **93.5 %** |
+| Right gesture, only the hands MediaPipe finds | 69.6 % of 905 | 98.0 % of 916 |
+| Some gesture seen in another hand shape (lower is better) | 1.5 % of 1,637 | 1.0 % of 1,663 |
 
 What this does and does not say:
 - An earlier test on 2,880 other photographs, of which 1,632 show people who are also in the tuning set, gave lower figures: 89.6 % of 960 hands (62.6 % before) and 2.9 % of 1,613 other shapes (2.3 % before). It was looked at several times during the work. Expect something between the two.
 - Most of what is still wrong is a hand that was never found, and that is mostly distance. Among hands that take up at least 11 % of the picture's longer side, which a hand held up to a phone or laptop does, 96 % get the right gesture; among smaller ones 74 %. After six seconds without a hand the site says so. Searching the picture in enlarged parts recovers about half of the hands missed, but it also finds hands on faces, so it is not done.
-- The shape most often mistaken is three raised fingers in which the model draws a fourth: 6 % read as a palm. On the page such a reading must also repeat before anything happens.
-- Asking for a clearer shape before a gesture may start looked free on 7,200 tuning photographs: a quarter fewer mistakes and no gesture lost. On the new people it lost three gestures for two mistakes, so it was left out.
+- The shape most often mistaken is three raised fingers in which the model draws a fourth: 5.5 % read as a palm. On the page such a reading must also repeat before anything happens.
+- Asking for a clearer shape before a gesture may start looked free on 7,200 tuning photographs: a quarter fewer mistakes and no gesture lost. On the new people it lost three gestures for two mistakes, so it is asked only of a palm, where it matters in motion.
 - Of 223 photographs with a second hand, the model reported the wrong one in 60. Covering the resting hand recovered 48 of the 62 cases tried.
 
 The whole page was tried on 62 photographs of the earlier test in which MediaPipe finds one hand, each shown to it as a camera picture for two seconds (software rendering, no GPU). Both versions ran twice, taking turns:
@@ -157,6 +157,17 @@ A pointing ring has to keep up with the finger. Camera and model take about 110 
 | Distance from the finger during a reach, median | 69 px | 52 px |
 | Run past the target, median (90th percentile) | 0 (0) px | 0 (9) px |
 | Wander while the hand rests | 0.2 px | 0.2 px |
+
+**Raising a hand.** A hand coming up into view is blurred, and in a blur the model draws fingers that are not raised. Three fingers or an OK sign then started a palm, which could hold on for up to two seconds. A palm now has to be plain in each reading that starts one (`PALM_CLEAR`). Hands were moved into view in 0.6 and 0.3 s, held for 1.1 s and moved away; the readings were recorded once and run through both rules:
+
+| | Before | Now |
+| :--- | ---: | ---: |
+| Gesture started by another hand shape, 66 hands used to choose the rule, twice each | 8 of 132 | 0 of 132 |
+| The same, 66 hands of new people | 7 of 132 | 3 of 132 |
+| Time from the hand stopping to the palm, new people, median (90th percentile) | 144 (203) ms | 150 (246) ms |
+| Gestures missed, new people | 1 of 96 | 1 of 96 |
+
+Making every gesture wait until the hand slows down was tried first. It left 3 of 132 and, on new people, 2 of 132, but made every gesture 40 to 55 ms later, so it was not kept.
 
 A photograph moved by a program does not tremble or turn like a hand. This shows that the gesture survives movement and blur and what the delay is, not how it feels.
 

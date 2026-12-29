@@ -211,6 +211,11 @@ describe('fusion', () => {
         assert.ok(fused.Pointing_Up > GESTURE_THRESHOLDS.GESTURE_ACTIVATE);
     });
 
+    test('a palm lifted that way is clear enough to start', () => {
+        const fused = fuseGestureScores({ ...NO_OPINION, Open_Palm: 0.45 }, { ...NO_OPINION, Open_Palm: 0.96 });
+        assert.ok(fused.Open_Palm >= GESTURE_THRESHOLDS.PALM_CLEAR);
+    });
+
     test('it cannot invent a gesture the shape contradicts, nor lift one it doubts', () => {
         assert.equal(fuseGestureScores({ ...NO_OPINION, Victory: 0.1 }, { ...NO_OPINION, Victory: 0.99 }).Victory, 0.1);
         assert.equal(fuseGestureScores({ ...NO_OPINION, Victory: 0.5 }, { ...NO_OPINION, Victory: 0.6 }).Victory, 0.5);
@@ -260,6 +265,18 @@ describe('temporal state machine', () => {
 
     test('a sustained confident score activates', () => {
         assert.equal(feed(POINT, 400).gesture, 'Pointing_Up');
+    });
+
+    test('REGRESSION: a blurred hand that only nearly looks like a palm never starts one', () => {
+        assert.equal(feed({ ...NONE, Open_Palm: 0.78 }, 2000).gesture, null);
+        assert.equal(feed({ ...NONE, Open_Palm: 0.90 }, 400).gesture, 'Open_Palm');
+    });
+
+    test('nor does it take over from another gesture, but a palm already held is kept', () => {
+        feed({ ...NONE, Victory: 0.95 }, 400);
+        assert.equal(feed({ ...NONE, Victory: 0.60, Open_Palm: 0.78 }, 1000).gesture, 'Victory');
+        assert.equal(feed({ ...NONE, Victory: 0.60, Open_Palm: 0.95 }, 400).gesture, 'Open_Palm');
+        assert.equal(feed({ ...NONE, Open_Palm: 0.60 }, 1000).gesture, 'Open_Palm');
     });
 
     test('a single-frame spike does not activate', () => {
@@ -357,6 +374,7 @@ describe('temporal state machine', () => {
         const th = GESTURE_THRESHOLDS;
         assert.ok(th.GESTURE_HOLD < th.GESTURE_ACTIVATE);
         assert.ok(th.GESTURE_ACTIVATE < th.GESTURE_SWITCH);
+        assert.ok(th.GESTURE_SWITCH < th.PALM_CLEAR);
         assert.ok(th.GESTURE_CONFIRM_SEC < th.GESTURE_RELEASE_SEC);
         assert.ok(Object.isFrozen(th));
     });

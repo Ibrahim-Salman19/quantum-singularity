@@ -46,5 +46,5 @@ Quantum Singularity is an interactive computational-art piece and an engineering
 - **Graphics**: Three.js 0.185.1 (vendored, SRI-pinned), WebGL 2, custom GLSL shaders, bloom and a cinematic post pass.
 - **Machine learning**: MediaPipe Tasks Vision 0.10.35 (WASM, on-device).
 - **Audio**: Web Audio API AnalyserNode.
-- **Testing**: 240 Node unit tests (100 % line coverage of logic modules), 140 Playwright browser tests, 13-check static audit, all gated in GitHub Actions.
+- **Testing**: 243 Node unit tests (100 % line coverage of logic modules), 140 Playwright browser tests, 13-check static audit, all gated in GitHub Actions.
 - **Delivery**: static files on Vercel, strict CSP (no `'unsafe-inline'` script), HSTS, same-origin camera/microphone policy.

@@ -100,7 +100,7 @@ Particles are additive, oriented Gaussian streaks in linear light. A sprite draw
    - `Victory` changes Chaos (0-2) as the hand slides sideways, starting from the current value.
    - All mappings go through One-Euro filters and frame-rate-independent easing.
 
-Measured on photographs of 2,333 people the limits were not set on (HaGRID sample, CC BY-SA 4.0), 94 % of 960 gesturing hands get the right gesture, counting those the tracker does not find (98 % of those it finds), and some gesture is seen in 1.1 % of 1,663 hands making another shape. Method and limits: VALIDATION.md.
+Measured on photographs of 2,333 people the limits were not set on (HaGRID sample, CC BY-SA 4.0), 94 % of 960 gesturing hands get the right gesture, counting those the tracker does not find (98 % of those it finds), and some gesture is seen in 1.0 % of 1,663 hands making another shape. Method and limits: VALIDATION.md.
 
 ---
 
@@ -146,7 +146,7 @@ At runtime a governor moves the pixel ratio and draw range toward the target fra
 ## 8. Testing
 
 - **Static audit** (`scripts/static_audit.js`, 13 checks): module entry points, JS syntax, the module graph (relative imports resolve to real exports), unique DOM IDs, `getElementById` targets, library integrity (vendored files against their hashes and the npm release), the compact-layout breakpoint, topology binding consistency, test wiring (every spec file runs in CI, documented counts agree), the deploy set (no referenced file excluded by `.vercelignore`), header presence, the strict-CSP hash, and PWA assets.
-- **Unit** (`node --test`, 240 tests): every pure module. Coverage thresholds are enforced in CI (currently 100 % lines, 96.7 % branches, 100 % functions).
+- **Unit** (`node --test`, 243 tests): every pure module. Coverage thresholds are enforced in CI (currently 100 % lines, 96.7 % branches, 100 % functions).
 - **Browser** (Playwright, 140 tests, headless Chromium with SwiftShader): gesture recognition on synthetic 21-landmark poses, the camera pipeline with a fake device, shader compilation, accessibility and focus traps, topology bindings, share links, zoom, pause and saved pictures, layout from phone to desktop, stalled and failed downloads, tab-hide teardown, first-run onboarding, the production CSP, and picture checks at the 110K-particle tier: no shape washes out or goes grey, the black hole has a dark shadow, a lensed arc and a brighter approaching side, the pointer moves the field, and the shapes fit on a phone.
 
 ```bash

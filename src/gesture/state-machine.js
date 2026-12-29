@@ -19,6 +19,7 @@ import { GESTURE_NAMES } from './classifier.js';
 export const GESTURE_THRESHOLDS = Object.freeze({
     GESTURE_ACTIVATE:    0.64,  // score needed to claim an idle slot
     GESTURE_SWITCH:      0.74,  // score needed to displace an active gesture
+    PALM_CLEAR:          0.80,  // what a single reading must score to count towards a palm
     GESTURE_HOLD:        0.44,  // below this, the active gesture starts releasing
     GESTURE_MARGIN:      0.10,  // challenger must beat the incumbent by this much
     GESTURE_IDLE_MARGIN: 0.09,  // winner must beat the runner-up by this much
@@ -44,7 +45,7 @@ const MAX_CONFIRM_STEP = GESTURE_THRESHOLDS.GESTURE_CONFIRM_SEC * 0.75;
  */
 export function createGestureStateMachine({ onBar } = {}) {
     const {
-        GESTURE_ACTIVATE, GESTURE_SWITCH, GESTURE_HOLD, GESTURE_MARGIN,
+        GESTURE_ACTIVATE, GESTURE_SWITCH, PALM_CLEAR, GESTURE_HOLD, GESTURE_MARGIN,
         GESTURE_IDLE_MARGIN, GESTURE_CONFIRM_SEC, GESTURE_RELEASE_SEC
     } = GESTURE_THRESHOLDS;
 
@@ -115,6 +116,12 @@ export function createGestureStateMachine({ onBar } = {}) {
         }
         if (secondScore < 0) secondScore = 0;
 
+        // A hand on its way up is blurred, and in a blur the model draws fingers that are
+        // not raised: three of them, or an OK sign, start to look like a palm. Such readings
+        // are never clear ones. Asking that of each reading costs a real palm no time, which
+        // a higher GESTURE_ACTIVATE would, because the scores above lag behind.
+        const clear = bestName !== 'Open_Palm' || clamp01(rawScores?.Open_Palm) >= PALM_CLEAR;
+
         const active = s.active;
         if (active) {
             const activeScore = s.ema[active];
@@ -126,7 +133,7 @@ export function createGestureStateMachine({ onBar } = {}) {
             const canSwitch = bestName !== active
                 && bestScore >= GESTURE_SWITCH
                 && bestScore >= activeScore + GESTURE_MARGIN;
-            if (canSwitch) accumulateCandidate(bestName, dt);
+            if (canSwitch && clear) accumulateCandidate(bestName, dt);
             else clearCandidate();
 
             if (s.active === active && s.releaseTime >= GESTURE_RELEASE_SEC) {
@@ -134,7 +141,7 @@ export function createGestureStateMachine({ onBar } = {}) {
                 s.releaseTime = 0;
                 clearCandidate();
             }
-        } else if (bestScore >= GESTURE_ACTIVATE && bestScore >= secondScore + GESTURE_IDLE_MARGIN) {
+        } else if (clear && bestScore >= GESTURE_ACTIVATE && bestScore >= secondScore + GESTURE_IDLE_MARGIN) {
             accumulateCandidate(bestName, dt);
         } else {
             clearCandidate();
